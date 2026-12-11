@@ -185,36 +185,47 @@ def parse_html_source(source):
         href=a.get("href")
         if not title or not href: continue
         full=urljoin(url,href)
-# Use the nearest meaningful notice container,
-# rather than accidentally matching the entire page.
-container = a.find_parent(["li", "tr", "article"])
+        # Use the nearest meaningful notice container,
+        # rather than accidentally matching the entire page.
+        container = a.find_parent(["li", "tr", "article"])
+        
+        if container is None:
+            container = a.parent
+        
+        parent = clean(container.get_text(" ", strip=True)) if container else title
+        
+        # Avoid broad page-level context.
+        if len(parent) > 1200:
+            parent = title
+        
+        if len(title) < 12 or len(parent) < 20:
+            continue
+        
+        if any(term in title.lower() for term in NOISE_TERMS):
+            continue
 
-if container is None:
-    container = a.parent
+        t = make_tender(title, full, parent)
+        if t:
+            results.append(t)
 
-parent = clean(container.get_text(" ", strip=True)) if container else title
-
-# Avoid broad page-level context.
-if len(parent) > 1200:
-    parent = title
-
-if len(title) < 12 or len(parent) < 20:
-    continue
-
-if any(term in title.lower() for term in NOISE_TERMS):
-    continue
-        t=make_tender(title,full,parent)
-        if t: results.append(t)
-        if full.lower().endswith(".pdf") and (matches(title+" "+parent) or source.get("parse_all_pdfs")):
+        if full.lower().endswith(".pdf") and (
+            matches(title + " " + parent) or source.get("parse_all_pdfs")
+        ):
             try:
-                pdf=SESSION.get(full,timeout=35); pdf.raise_for_status()
-                reader=PdfReader(io.BytesIO(pdf.content))
-                body=" ".join((p.extract_text() or "") for p in reader.pages[:12])
+                pdf = SESSION.get(full, timeout=(15, 60))
+                pdf.raise_for_status()
+                reader = PdfReader(io.BytesIO(pdf.content))
+                body = " ".join(
+                    (page.extract_text() or "") for page in reader.pages[:12]
+                )
                 if matches(body):
-                    headline=title if len(title)>15 else (body[:180] or title)
-                    pt=make_tender(headline,full,body)
-                    if pt: results.append(pt)
-            except Exception as e: logging.warning("PDF parse failed %s: %s",full,e)
+                    headline = title if len(title) > 15 else (body[:180] or title)
+                    pdf_tender = make_tender(headline, full, body)
+                    if pdf_tender:
+                        results.append(pdf_tender)
+            except Exception as exc:
+                logging.warning("PDF parse failed %s: %s", full, exc)
+
     return results
 
 def parse_feeds():
