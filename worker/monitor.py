@@ -414,15 +414,19 @@ def main():
         # repeatedly consume the monthly quota on every half-hour worker cycle.
         ist_now = datetime.now(ZoneInfo("Asia/Kolkata"))
         try:
-            recent = (db.table("source_runs").select("checked_at")
+            recent = (db.table("source_runs").select("checked_at,status,detail")
                       .eq("source_name", serpapi_name)
+                      .in_("status", ["running", "ok", "error", "partial"])
                       .order("checked_at", desc=True).limit(1).execute().data or [])
             already_used = False
             if recent and recent[0].get("checked_at"):
-                last = datetime.fromisoformat(recent[0]["checked_at"].replace("Z", "+00:00"))
-                if last.tzinfo is None:
-                    last = last.replace(tzinfo=timezone.utc)
-                already_used = last.astimezone(ZoneInfo("Asia/Kolkata")).date() == ist_now.date()
+                detail = (recent[0].get("detail") or "").lower()
+                was_missing_key_skip = "serpapi_api_key not configured" in detail
+                if not was_missing_key_skip:
+                    last = datetime.fromisoformat(recent[0]["checked_at"].replace("Z", "+00:00"))
+                    if last.tzinfo is None:
+                        last = last.replace(tzinfo=timezone.utc)
+                    already_used = last.astimezone(ZoneInfo("Asia/Kolkata")).date() == ist_now.date()
         except Exception:
             logging.exception("Could not check SerpAPI daily quota; skipping to protect quota.")
             already_used = True
@@ -430,7 +434,7 @@ def main():
         if already_used:
             log_run(serpapi_name, "skipped", "Daily limit: five discovery searches already reserved or completed today (India time).")
         else:
-            log_run(serpapi_name, "running", "Daily five-search discovery slot reserved (India time).")
+            log_run(serpapi_name, "ok", "Daily five-search discovery slot reserved; batch started (India time).")
             try:
                 rows=parse_search_api()
                 for row in rows: store_tender(row); total+=1
