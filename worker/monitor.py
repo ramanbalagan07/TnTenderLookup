@@ -191,35 +191,61 @@ def send_push(payload):
     logging.info(detail)
 
 
-def notify_email(t):
+def notify_email_digest(tenders):
     host=os.getenv("SMTP_HOST"); user=os.getenv("SMTP_USER"); password=os.getenv("SMTP_PASS")
     recipient=os.getenv("ALERT_EMAIL_TO")
     if not all([host,user,password,recipient]):
-        logging.info("SMTP not configured; email skipped.")
+        logging.info("SMTP not configured; daily digest email skipped.")
         return
     msg=EmailMessage()
-    msg["Subject"]="New local tender: "+t["title"]
+    msg["Subject"]=f"Daily local tender digest: {len(tenders)} new tender(s)"
     msg["From"]=user; msg["To"]=recipient
-    msg.set_content(
-        f"{t['title']}\n\nLocation: {t.get('location') or 'Not stated'}"
-        f"\nDepartment: {t.get('department') or 'Not stated'}"
-        f"\nClosing: {t.get('closing_at') or 'Not stated'}"
-        f"\nSource: {t['source_url']}\n\nVerify details on the original notice.")
+    lines=["New local tenders discovered in today's monitoring run.",""]
+    for index,tender in enumerate(tenders,1):
+        lines.extend([
+            f"{index}. {tender['title']}",
+            f"   Location: {tender.get('location') or 'Not stated'}",
+            f"   Department: {tender.get('department') or 'Not stated'}",
+            f"   Published: {tender.get('published_at') or 'Not stated'}",
+            f"   Closing: {tender.get('closing_at') or 'Not stated'}",
+            f"   Detail: {tender['source_url']}",
+            ""
+        ])
+    lines.append("Please verify the tender and all amendments on the original government notice before acting.")
+    msg.set_content("\n".join(lines))
     with smtplib.SMTP(host,int(os.getenv("SMTP_PORT","587")),timeout=25) as server:
         server.starttls(); server.login(user,password); server.send_message(msg)
 
-def store_tender(t, notify_new=True):
+
+def send_daily_digest(tenders):
+    if not tenders:
+        log_run("Daily tender digest", "ok", "No newly discovered tenders; no notification sent.")
+        logging.info("Daily digest: no new tenders.")
+        return
+    count=len(tenders)
+    first=clean(tenders[0]["title"])
+    body=f"{count} new local tender(s). {first}"
+    if count>1:
+        body+=f" (+{count-1} more)"
+    payload={
+        "title":f"Daily tender digest: {count} new",
+        "body":body[:150],
+        "url":"https://tn-tender-lookup.vercel.app/"
+    }
+    send_push(payload)
+    notify_email_digest(tenders)
+    log_run("Daily tender digest", "ok", f"Digest created for {count} newly discovered tender(s).")
+    logging.info("Daily tender digest sent for %d new tender(s).", count)
+
+
+def store_tender(t):
     t["id"]=t.get("id") or stable_id(t["source_url"],t["title"])
     old=db.table("tenders").select("id").eq("id",t["id"]).limit(1).execute().data
     db.table("tenders").upsert(t).execute()
     if not old:
-        if not notify_new:
-            logging.info("BASELINE IMPORT (notification suppressed): %s",t["title"])
-            return
-        logging.info("NEW TENDER: %s",t["title"])
-        payload={"title":"New local tender discovered","body":t["title"][:150],
-                 "url":t["source_url"]}
-        send_push(payload); notify_email(t)
+        logging.info("NEW TENDER QUEUED FOR DAILY DIGEST: %s",t["title"])
+        return True
+    return False
 
 def make_tender(title,url,context="",department=None,published=None,closing=None,
                 allow_document_body=False):
@@ -413,6 +439,7 @@ def log_run(name,status,detail):
 
 def main():
     total=0
+    daily_new_tenders=[]
     # Until one full archive sync succeeds, quietly baseline all discovery
     # sources so the first deployment does not send alerts for old notices.
     try:
@@ -428,7 +455,11 @@ def main():
         name=source.get("name",source.get("url","HTML source"))
         try:
             rows=parse_html_source(source)
-            for row in rows: store_tender(row, notify_new=not suppress_new_notifications); total+=1
+            for row in rows:
+                is_new=store_tender(row)
+                if is_new and not suppress_new_notifications:
+                    daily_new_tenders.append(row)
+                total+=1
             log_run(name,"ok",f"{len(rows)} matching records")
         except Exception as exc:
             logging.exception("HTML source failed: %s",name); log_run(name,"error",exc)
@@ -446,7 +477,9 @@ def main():
             logging.exception("Could not verify tender archive baseline; suppressing first-sync alerts.")
             baseline_mode = True
         for row in rows:
-            store_tender(row, notify_new=not baseline_mode)
+            is_new=store_tender(row)
+            if is_new and not baseline_mode:
+                daily_new_tenders.append(row)
             total+=1
         if ARCHIVE_QUERY_ERRORS:
             state = "error" if len(ARCHIVE_QUERY_ERRORS) == 8 else "partial"
@@ -464,7 +497,11 @@ def main():
         log_run("TN tender archive API", "error", exc)
     try:
         rows=parse_feeds()
-        for row in rows: store_tender(row, notify_new=not suppress_new_notifications); total+=1
+        for row in rows:
+            is_new=store_tender(row)
+            if is_new and not suppress_new_notifications:
+                daily_new_tenders.append(row)
+            total+=1
         log_run("RSS/Atom feeds","ok",f"{len(rows)} matching records")
     except Exception as exc:
         logging.exception("Feed source failed"); log_run("RSS/Atom feeds","error",exc)
@@ -500,11 +537,16 @@ def main():
             log_run(serpapi_name, "ok", "Daily five-search discovery slot reserved; batch started (India time).")
             try:
                 rows=parse_search_api()
-                for row in rows: store_tender(row, notify_new=not suppress_new_notifications); total+=1
+                for row in rows:
+                    is_new=store_tender(row)
+                    if is_new and not suppress_new_notifications:
+                        daily_new_tenders.append(row)
+                    total+=1
                 log_run(serpapi_name, "ok", f"{len(rows)} matching records; daily five-search batch completed")
             except Exception as exc:
                 logging.exception("Search discovery failed")
                 log_run(serpapi_name, "error", exc)
-    logging.info("Run complete. Processed %d matching records.",total)
+    send_daily_digest(daily_new_tenders)
+    logging.info("Run complete. Processed %d matching records; %d new tenders queued for daily digest.",total,len(daily_new_tenders))
 
 if __name__=="__main__": main()
