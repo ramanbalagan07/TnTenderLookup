@@ -72,52 +72,63 @@ def classify(text):
 
 TENDER_TERMS = [
     "tender", "e-tender", "quotation", "procurement",
-    "bid invitation", "invitation to bid",
-    "notice inviting tender", "notice inviting",
-    "nit", "request for proposal", "rfp",
-    "request for quotation", "rfq",
-    "expression of interest", "eoi"
+    "bid invitation", "invitation to bid", "notice inviting tender",
+    "nit", "request for proposal", "rfp", "request for quotation",
+    "rfq", "expression of interest", "eoi",
 ]
 
 NOISE_TERMS = [
-    "skip to content",
-    "scroll back to top",
-    "property top defaulter list",
-    "zone boundary",
-    "city map"
+    "skip to content", "scroll back to top", "property top defaulter list",
+    "zone boundary", "city map", "stray cattle alert", "alert board",
+    "public announcement", "general announcement",
 ]
 
-def matches(text):
-    low = re.sub(r"\s+", " ", text.lower())
+AREA_TERMS = [
+    "chitlapakkam", "anc colony", "ward 34", "tambaram zone 3",
+    "tambaram zone iii", "zone 3 tambaram", "tambaram",
+]
 
-    # Reject obvious navigation and irrelevant page content.
-    if any(term in low for term in NOISE_TERMS):
+
+def normalized_text(value):
+    return re.sub(r"[^a-z0-9]+", " ", clean(value).lower()).strip()
+
+
+def has_tender_signal(text):
+    low = normalized_text(text)
+    return any(term in low for term in TENDER_TERMS)
+
+
+def matches(text, title=None, allow_document_body=False):
+    """Accept a local opportunity only when procurement evidence is present.
+
+    For ordinary HTML/search results, the title itself must identify a
+    procurement opportunity. PDF body text may supply that evidence because
+    PDF link labels are often generic (for example, 'Download').
+    """
+    title_text = normalized_text(title or text)
+    context_text = normalized_text(text)
+
+    if any(term in context_text for term in NOISE_TERMS):
         return False
 
-    # Require actual procurement/tender language.
-    has_tender_signal = any(term in low for term in TENDER_TERMS)
-
-    if not has_tender_signal:
+    procurement_in_title = has_tender_signal(title_text)
+    procurement_in_body = allow_document_body and has_tender_signal(context_text)
+    if not (procurement_in_title or procurement_in_body):
         return False
 
-    # Chitlapakkam and ANC Colony.
-    if any(term in low for term in [
-        "chitlapakkam",
-        "anc colony",
-        "chitlapakkam lake",
-        "ward 34"
-    ]):
-        return True
-
-    # Tambaram-wide opportunities.
-    if "tambaram" in low:
-        return True
-
-    return False
+    return any(term in context_text for term in AREA_TERMS)
 
 
-def stable_id(url,title):
-    return hashlib.sha256((url.strip()+"|"+title.strip()).encode()).hexdigest()
+def stable_id(url, title):
+    """Stable fingerprint for the same notice across URL query variants."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit((url or "").strip())
+    canonical_url = urlunsplit((parts.scheme.lower(), parts.netloc.lower(),
+                                parts.path.rstrip("/"), "", ""))
+    normalized_title = normalized_text(title)
+    identity = f"{parts.netloc.lower()}|{normalized_title}|{canonical_url}"
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 def clean(s):
     return re.sub(r"\s+"," ",(s or "")).strip()
@@ -127,16 +138,54 @@ def parse_date(s):
     return clean(s) or None
 
 def send_push(payload):
-    public=os.getenv("NEXT_PUBLIC_VAPID_PUBLIC_KEY"); private=os.getenv("VAPID_PRIVATE_KEY")
-    if not public or not private: return
-    subs=db.table("push_subscriptions").select("subscription").execute().data or []
+    public = os.getenv("NEXT_PUBLIC_VAPID_PUBLIC_KEY")
+    private = os.getenv("VAPID_PRIVATE_KEY")
+    if not public or not private:
+        logging.warning("Push skipped: VAPID public/private key is not configured.")
+        log_run("Web push delivery", "skipped", "VAPID keys are not configured")
+        return
+
+    subs = db.table("push_subscriptions").select("endpoint,subscription").execute().data or []
+    if not subs:
+        logging.warning("Push skipped: no registered subscriptions.")
+        log_run("Web push delivery", "skipped", "No registered subscriptions")
+        return
+
+    accepted = 0
+    failed = 0
+    removed = 0
     for row in subs:
+        endpoint = row.get("endpoint")
         try:
-            webpush(subscription_info=row["subscription"], data=json.dumps(payload),
-                    vapid_private_key=private,
-                    vapid_claims={"sub":os.getenv("VAPID_SUBJECT","mailto:admin@example.com")})
+            response = webpush(
+                subscription_info=row["subscription"],
+                data=json.dumps(payload),
+                vapid_private_key=private,
+                vapid_claims={"sub": os.getenv("VAPID_SUBJECT", "mailto:admin@example.com")},
+            )
+            status_code = getattr(response, "status_code", None)
+            accepted += 1
+            logging.info("Push accepted by push service (HTTP %s).", status_code or "unknown")
         except WebPushException as exc:
-            logging.warning("Push delivery failed: %s",exc)
+            failed += 1
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            logging.warning("Push delivery rejected (HTTP %s): %s", status_code, exc)
+            if status_code in (404, 410) and endpoint:
+                try:
+                    db.table("push_subscriptions").delete().eq("endpoint", endpoint).execute()
+                    removed += 1
+                    logging.info("Removed expired push subscription.")
+                except Exception:
+                    logging.exception("Could not remove expired push subscription.")
+        except Exception:
+            failed += 1
+            logging.exception("Unexpected push delivery error.")
+
+    status = "ok" if failed == 0 else ("partial" if accepted else "error")
+    detail = f"Push service accepted {accepted}; failed {failed}; expired subscriptions removed {removed}."
+    log_run("Web push delivery", status, detail)
+    logging.info(detail)
+
 
 def notify_email(t):
     host=os.getenv("SMTP_HOST"); user=os.getenv("SMTP_USER"); password=os.getenv("SMTP_PASS")
@@ -165,9 +214,11 @@ def store_tender(t):
                  "url":t["source_url"]}
         send_push(payload); notify_email(t)
 
-def make_tender(title,url,context="",department=None,published=None,closing=None):
+def make_tender(title,url,context="",department=None,published=None,closing=None,
+                allow_document_body=False):
     blob=clean(title+" "+context)
-    if not title or not matches(blob): return None
+    if not title or not matches(blob, title=title, allow_document_body=allow_document_body):
+        return None
     return {"title":clean(title)[:500],"department":department,
             "location":next((k for k in ["Chitlapakkam","ANC Colony","Ward 34","Tambaram Zone 3"]
                              if k.lower() in blob.lower()),None),
@@ -218,9 +269,9 @@ def parse_html_source(source):
                 body = " ".join(
                     (page.extract_text() or "") for page in reader.pages[:12]
                 )
-                if matches(body):
-                    headline = title if len(title) > 15 else (body[:180] or title)
-                    pdf_tender = make_tender(headline, full, body)
+                if matches(body, title=title, allow_document_body=True):
+                    headline = title if has_tender_signal(title) else (body[:180] or title)
+                    pdf_tender = make_tender(headline, full, body, allow_document_body=True)
                     if pdf_tender:
                         results.append(pdf_tender)
             except Exception as exc:
