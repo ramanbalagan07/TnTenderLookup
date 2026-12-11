@@ -413,11 +413,22 @@ def log_run(name,status,detail):
 
 def main():
     total=0
+    # Until one full archive sync succeeds, quietly baseline all discovery
+    # sources so the first deployment does not send alerts for old notices.
+    try:
+        baseline_rows = (db.table("source_runs").select("id")
+                         .eq("source_name", "TN tender archive API")
+                         .eq("status", "ok").limit(1).execute().data or [])
+        suppress_new_notifications = not bool(baseline_rows)
+    except Exception:
+        logging.exception("Could not verify initial baseline; suppressing new-record alerts.")
+        suppress_new_notifications = True
+
     for source in json.loads(os.getenv("PUBLIC_LISTING_SOURCES","[]")):
         name=source.get("name",source.get("url","HTML source"))
         try:
             rows=parse_html_source(source)
-            for row in rows: store_tender(row); total+=1
+            for row in rows: store_tender(row, notify_new=not suppress_new_notifications); total+=1
             log_run(name,"ok",f"{len(rows)} matching records")
         except Exception as exc:
             logging.exception("HTML source failed: %s",name); log_run(name,"error",exc)
