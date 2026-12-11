@@ -1,0 +1,16 @@
+{
+  "name": "Chitlapakkam Tender Alert",
+  "short_name": "Tender Alert",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f1",
+  "theme_color": "#174a3a",
+  "icons": [
+    {
+      "src": "/icon-192.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
