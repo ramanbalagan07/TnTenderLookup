@@ -115,7 +115,7 @@ def has_conflicting_zone(text):
 
 
 def target_area_label(text):
-    """Resolve explicit Chitlapakkam / Zone III text and mapped Zone III localities."""
+    """Resolve Zone III from a strong locality or a mapped locality plus Tambaram context."""
     normal = normalized_text(text)
     if has_conflicting_zone(normal):
         return None
@@ -125,9 +125,18 @@ def target_area_label(text):
     has_zone_three = bool(re.search(r"\bzone\s+(?:iii|3)\b", normal))
     if has_tambaram and has_zone_three:
         return "Tambaram Zone III"
+
+    # These named places are sufficiently distinctive to match on their own
+    # when they appear in the archive's physical location/place field.
+    strong_localities = {
+        "sembakkam", "gowriwakkam", "rajakilpakkam", "hasthinapuram",
+        "nemilicherry", "kamarajapuram", "ptc colony", "kaushik avenue",
+        "tellus avenue", "sanatorium", "madras institute of technology"
+    }
     for locality in sorted(ZONE_THREE_LOCALITIES, key=len, reverse=True):
         if re.search(rf"\b{re.escape(locality)}\b", normal):
-            return "Tambaram Zone III"
+            if locality in strong_localities or has_tambaram:
+                return "Tambaram Zone III"
     return None
 
 
