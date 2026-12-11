@@ -382,8 +382,18 @@ def parse_archive_api():
                 response = SESSION.get(next_url, params=params if page_count == 0 else None, timeout=(15, 45))
                 response.raise_for_status()
                 payload = response.json()
-                records = payload.get("results", [])
+                if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                    raise ValueError("Archive response does not contain a valid results list.")
+                records = payload["results"]
                 page_count += 1
+                reported_count = payload.get("count")
+                if page_count == 1 and reported_count is not None:
+                    try:
+                        reported_count = int(reported_count)
+                    except (TypeError, ValueError):
+                        raise ValueError("Archive response has an invalid total count.")
+                    if reported_count > 0 and not records:
+                        raise ValueError("Archive reported matching tenders but returned an empty first page.")
                 logging.info("Tender archive query %s page %d: total=%s returned=%s", query, page_count, payload.get("count", "unknown"), len(records))
                 for item in records:
                     tender_id = clean(str(item.get("tender_id") or ""))
@@ -429,9 +439,18 @@ def parse_archive_api():
 def purge_out_of_scope_tenders():
     """Remove records imported by the previous broad Tambaram locality filter."""
     try:
-        records = (db.table("tenders")
-                   .select("id,title,location,department")
-                   .limit(5000).execute().data or [])
+        records = []
+        page_size = 1000
+        offset = 0
+        while True:
+            page = (db.table("tenders")
+                    .select("id,title,location,department")
+                    .range(offset, offset + page_size - 1)
+                    .execute().data or [])
+            records.extend(page)
+            if len(page) < page_size:
+                break
+            offset += page_size
         stale_ids = []
         for row in records:
             searchable = " ".join([
