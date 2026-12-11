@@ -1,17 +1,17 @@
 """
-Scheduled tender discovery worker.
+Daily tender discovery worker for Chitlapakkam and the Tambaram area.
 
-Supported source adapters:
-- Public TN tender archive API (third-party index of tntenders.gov.in)
-- RSS/Atom feeds (RSS_FEEDS)
-- Public HTML pages (PUBLIC_LISTING_SOURCES)
-- SerpAPI Google Search (SERPAPI_API_KEY), for indexed public notices
-- PDF tender notices linked from monitored public HTML pages
+Discovery sources:
+- Reclaim City public archive API, indexing Tamil Nadu e-Procurement records.
+- Tambaram Corporation public notices and linked PDFs.
+- Optional RSS/Atom feeds configured through RSS_FEEDS.
+- Optional SerpAPI Google discovery: one rotating query per day, hard-capped
+  at 50 reserved searches per India-calendar month.
 
-The Tamil Nadu e-Procurement portal's advanced/active search pages currently
-display CAPTCHA. This worker does NOT solve or bypass CAPTCHA. Search-index
-discovery and directly accessible public pages are used as complementary
-discovery routes. Verify all notices against the original government source.
+The archive is a third-party index, not a government-operated API. Its
+ingestion delay and completeness are not guaranteed. Tender details and
+amendments must be verified against the original government notice.
+This worker does not solve or bypass CAPTCHA.
 """
 import os, re, json, hashlib, logging, smtplib, io
 from datetime import datetime, timezone, timedelta
@@ -35,11 +35,6 @@ SUPABASE_KEY=os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 db=create_client(SUPABASE_URL,SUPABASE_KEY)
 UA="ChitlapakkamTenderAlert/1.0 (public tender notice monitor; configure contact email)"
 
-KEYWORDS=[
- "chitlapakkam","anc colony","chitlapakkam lake","ward 34",
- "tambaram zone 3","tambaram zone iii","zone 3 tambaram"
-]
-AREA_CONTEXT=["tambaram","chitlapakkam","anc colony","zone 3","zone iii","ward 34"]
 CATEGORIES={
  "Roads & footpaths":["road","street","footpath","pavement","bitumen","pothole"],
  "Drainage & water":["storm water","drain","sewer","water supply","pipeline","culvert"],
