@@ -1,6 +1,6 @@
 # Chitlapakkam Tender Alert
 
-A daily local-tender discovery dashboard for Chitlapakkam, Tambaram Zone 3 / Ward 34, Sembakkam, ANC Colony and wider Tambaram.
+A daily tender discovery dashboard strictly for Chitlapakkam and Tambaram Corporation Zone III.
 
 ## Production architecture
 
@@ -16,7 +16,7 @@ A daily local-tender discovery dashboard for Chitlapakkam, Tambaram Zone 3 / War
 
 The Reclaim City API is a third-party, read-only archive/index. It is **not** a government-operated TN e-Procurement API. It exposes tender IDs, departments, locations, dates, status and archive detail pages, but it does not guarantee that every government tender is indexed immediately or completely.
 
-The worker requests records marked live, rejects records with a closing date that has passed, and searches the target localities. It follows API pagination. The dashboard links to the archive detail page; use that page to find the notice documents and verify the tender, original government publication, dates and corrigenda before taking action.
+The worker requests records marked live, rejects records with a closing date that has passed, and accepts only records explicitly identifying Chitlapakkam or Tambaram Corporation Zone III. A generic mention of Tambaram, other corporation zones, nearby localities and multi-area matches without the target locality are excluded. It follows API pagination. The dashboard links to the archive detail page; use that page to find the notice documents and verify the tender, original government publication, dates and corrigenda before taking action.
 
 A successful archive API request does not prove that every tender on the government portal has been discovered. The schedule is daily, so notices first published after the daily check will normally be found on the next successful check, subject to the archive's own ingestion delay.
 
@@ -25,15 +25,11 @@ The worker does **not** solve or bypass CAPTCHA on the government portal.
 ## Monitoring coverage
 
 The current archive searches cover:
-- Tambaram
 - Chitlapakkam
-- Chitlapakkam Lake
-- Tambaram Zone 3 / Zone III
-- Sembakkam
-- ANC Colony
-- Ward 34, with a Tambaram-area check to avoid unrelated Ward 34 results
+- Tambaram Corporation Zone III
+- Chitlapakkam Ward 34 as a discovery phrase, but only when the returned record also identifies Chitlapakkam or Zone III
 
-The Tambaram Corporation public notice page is also checked for relevant notices and linked PDFs. RSS/Atom support remains available, but no feeds are currently configured.
+The Tambaram Corporation public notice page and optional SerpAPI searches are subject to the same strict locality check. Generic Tambaram results, other zones, Sembakkam, ANC Colony as a standalone location, and multi-area tenders without an explicit Chitlapakkam / Zone III match are excluded. RSS/Atom support remains available, but no feeds are currently configured.
 
 ## Scheduled monitoring
 
