@@ -26,10 +26,7 @@ The worker does **not** solve or bypass CAPTCHA on the government portal.
 
 ## Monitoring coverage
 
-The archive worker first queries the exact organisation chain:
-`Directorate Of Municipal Administration → Tambaram City Municipal Corporation → ZONE 3 - SEMBAKKAM`.
-
-It also searches the mapped Zone III localities and wards (including Chitlapakkam, Sembakkam, Gowriwakkam, Rajakilpakkam, Hasthinapuram, Nemilicherry, Bharathipuram, Subash Nagar and Wards 22, 23, 25, 34–44). Every result is checked against its structured `organisation_path`; a keyword search hit by itself is never enough. This matters because the archive's `q` parameter searches title, description, department and reference, not the organisation hierarchy. Other corporation zones are rejected based on their actual organisation chain.
+The archive worker queries the Tambaram City Municipal Corporation organisation and searches the localities and wards shown on the Tamil Nadu government's official Zone 3 ward map. It verifies a Tambaram Corporation result against its structured `organisation_path`; a non-Zone III organisation chain is rejected. For tenders issued by other departments (for example, PWD), the actual `location` or `place` is checked against the mapped Zone III localities. This allows geographically local government works without accepting unrelated tenders merely because a keyword appeared in their description. The archive's `q` parameter searches title, description, department and reference, not the organisation hierarchy.
 
 The Tambaram Corporation public notice page and optional SerpAPI searches are subject to the same strict locality check. RSS/Atom support remains available, but no feeds are currently configured.
 
