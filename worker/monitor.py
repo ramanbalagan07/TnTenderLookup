@@ -81,6 +81,7 @@ NOISE_TERMS = [
 ]
 
 ARCHIVE_QUERY_ERRORS = []
+ARCHIVE_QUERY_TOTAL = 0
 
 
 def normalized_text(value):
@@ -127,13 +128,29 @@ def archive_value_text(value):
 
 
 def archive_locality_context(item, base):
-    """Use list hierarchy first, then detail fields when the list is inconclusive."""
+    """Resolve scope from the official organisation chain before free text."""
     fields = [
         "title", "short_name", "organisation", "organisation_path",
         "location", "pincode", "work_description", "place", "portal_fields"
     ]
+
+    def from_hierarchy(value):
+        normal = normalized_text(archive_value_text(value))
+        if "tambaram city municipal corporation" not in normal:
+            return None
+        zones = re.findall(r"\bzone\s+(i{1,3}|iv|[1-5])\b", normal)
+        if not zones:
+            return None
+        return "Tambaram Zone III" if zones[-1] in ("iii", "3") else "OUT_OF_SCOPE"
+
+    hierarchy_area = from_hierarchy(item.get("organisation_path"))
     parts = [archive_value_text(item.get(key)) for key in fields]
     scope_text = clean(" ".join(part for part in parts if part))
+    if hierarchy_area == "Tambaram Zone III":
+        return hierarchy_area, scope_text
+    if hierarchy_area == "OUT_OF_SCOPE":
+        return None, scope_text
+
     area = target_area_label(scope_text)
     if area:
         return area, scope_text
@@ -148,10 +165,14 @@ def archive_locality_context(item, base):
             response.raise_for_status()
             detail = response.json()
             if isinstance(detail, dict):
+                detail_hierarchy = from_hierarchy(detail.get("organisation_path"))
                 detail_parts = [archive_value_text(detail.get(key)) for key in fields]
-                scope_text = clean(" ".join([scope_text] + [
-                    part for part in detail_parts if part
-                ]))
+                detail_text = clean(" ".join(part for part in detail_parts if part))
+                scope_text = clean(" ".join([scope_text, detail_text]))
+                if detail_hierarchy == "Tambaram Zone III":
+                    return detail_hierarchy, scope_text
+                if detail_hierarchy == "OUT_OF_SCOPE":
+                    return None, scope_text
                 area = target_area_label(scope_text)
                 if area:
                     return area, scope_text
@@ -425,14 +446,47 @@ def parse_search_api():
 
 def parse_archive_api():
     """Discover live TN e-procurement tenders through the public Reclaim City index."""
-    global ARCHIVE_QUERY_ERRORS
+    global ARCHIVE_QUERY_ERRORS, ARCHIVE_QUERY_TOTAL
     ARCHIVE_QUERY_ERRORS = []
     base = os.getenv("TENDER_ARCHIVE_API_URL", "https://api.reclaim.city/tenders/v1/tenders")
-    queries = ["Chitlapakkam", "Tambaram Zone 3", "Tambaram Zone III", "Chitlapakkam Ward 34"]
+    # The archive's q parameter searches title/description/department/reference,
+    # not organisation_path. Search the exact Zone III organisation hierarchy
+    # and supplement it with named localities/wards on the official Zone 3 map.
+    searches = [
+        ("Zone III organisation path", {
+            "org": "Directorate Of Municipal Administration||Tambaram City Municipal Corporation||ZONE 3 - SEMBAKKAM"
+        }),
+        ("Chitlapakkam", {"q": "Chitlapakkam"}),
+        ("Sembakkam", {"q": "Sembakkam"}),
+        ("Gowriwakkam", {"q": "Gowriwakkam"}),
+        ("Rajakilpakkam", {"q": "Rajakilpakkam"}),
+        ("Hasthinapuram", {"q": "Hasthinapuram"}),
+        ("Nemilicherry", {"q": "Nemilicherry"}),
+        ("Bharathipuram", {"q": "Bharathipuram"}),
+        ("Subash Nagar", {"q": "Subash Nagar"}),
+        ("Ward 22", {"q": "Ward 22 Tambaram"}),
+        ("Ward 23", {"q": "Ward 23 Tambaram"}),
+        ("Ward 25", {"q": "Ward 25 Tambaram"}),
+        ("Ward 34", {"q": "Ward 34 Tambaram"}),
+        ("Ward 35", {"q": "Ward 35 Tambaram"}),
+        ("Ward 36", {"q": "Ward 36 Tambaram"}),
+        ("Ward 37", {"q": "Ward 37 Tambaram"}),
+        ("Ward 38", {"q": "Ward 38 Tambaram"}),
+        ("Ward 39", {"q": "Ward 39 Tambaram"}),
+        ("Ward 40", {"q": "Ward 40 Tambaram"}),
+        ("Ward 41", {"q": "Ward 41 Tambaram"}),
+        ("Ward 42", {"q": "Ward 42 Tambaram"}),
+        ("Ward 43", {"q": "Ward 43 Tambaram"}),
+        ("Ward 44", {"q": "Ward 44 Tambaram"}),
+    ]
+    ARCHIVE_QUERY_TOTAL = len(searches)
     out, seen = [], set()
-    for query in queries:
+    for query, search_filter in searches:
         try:
-            params = {"q": query, "limit": 100, "sort": "published_desc", "status": "live"}
+            params = {
+                **search_filter, "limit": 100,
+                "sort": "published_desc", "status": "live"
+            }
             next_url = base
             page_count = 0
             while next_url and page_count < 101:
@@ -670,7 +724,7 @@ def main():
                 + ", ".join(ARCHIVE_QUERY_ERRORS)
             )
             log_run("TN tender archive lifecycle", "skipped", skipped_detail)
-            state = "error" if len(ARCHIVE_QUERY_ERRORS) == 4 else "partial"
+            state = "error" if len(ARCHIVE_QUERY_ERRORS) == ARCHIVE_QUERY_TOTAL else "partial"
             detail = f"{len(rows)} matching live records; failed queries: {', '.join(ARCHIVE_QUERY_ERRORS)}"
             if baseline_mode:
                 detail += "; baseline not complete, notifications suppressed"
