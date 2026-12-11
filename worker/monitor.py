@@ -14,7 +14,7 @@ discovery and directly accessible public pages are used as complementary
 discovery routes. Verify all notices against the original government source.
 """
 import os, re, json, hashlib, logging, smtplib, io
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from email.message import EmailMessage
 from urllib.parse import urljoin
@@ -335,10 +335,10 @@ def parse_archive_api():
     now = datetime.now(ist)
     for query in queries:
         try:
-            params = {"q": query, "limit": 100, "sort": "published_desc", "status": "live"}
+            params = {"q": query, "limit": 100, "sort": "published_desc", "status": "live", "published_from": (now.date() - timedelta(days=60)).isoformat()}
             next_url = base
             page_count = 0
-            while next_url and page_count < 100:
+            while next_url and page_count < 101:
                 response = SESSION.get(next_url, params=params if page_count == 0 else None, timeout=(15, 45))
                 response.raise_for_status()
                 payload = response.json()
@@ -362,6 +362,15 @@ def parse_archive_api():
                             closing_dt = closing_dt.replace(tzinfo=ist)
                         else:
                             closing_dt = closing_dt.astimezone(ist)
+                        if published:
+                            published_dt = datetime.fromisoformat(published.replace("Z", "+00:00"))
+                            if published_dt.tzinfo is None:
+                                published_dt = published_dt.replace(tzinfo=ist)
+                            else:
+                                published_dt = published_dt.astimezone(ist)
+                            if published_dt > now + timedelta(days=1):
+                                logging.info("Skip tender with implausible future publication date %s", tender_id)
+                                continue
                         if closing_dt <= now:
                             logging.info("Skip expired tender %s", tender_id)
                             continue
@@ -392,7 +401,7 @@ def parse_archive_api():
                     })
                 next_url = payload.get("next")
             if next_url:
-                ARCHIVE_QUERY_ERRORS.append(query + " (pagination exceeded 10,000-row API ceiling)")
+                ARCHIVE_QUERY_ERRORS.append(query + " (pagination exceeded API offset ceiling)")
         except Exception:
             ARCHIVE_QUERY_ERRORS.append(query)
             logging.exception("Tender archive query failed (%s)", query)
