@@ -329,7 +329,7 @@ def parse_archive_api():
     global ARCHIVE_QUERY_ERRORS
     ARCHIVE_QUERY_ERRORS = []
     base = os.getenv("TENDER_ARCHIVE_API_URL", "https://api.reclaim.city/tenders/v1/tenders")
-    queries = ["Tambaram", "Chitlapakkam", "Ward 34", "Tambaram Zone 3", "Sembakkam", "ANC Colony"]
+    queries = ["Tambaram", "Chitlapakkam", "Chitlapakkam Lake", "Tambaram Zone 3", "Tambaram Zone III", "Sembakkam", "ANC Colony", "Ward 34"]
     out, seen = [], set()
     ist = ZoneInfo("Asia/Kolkata")
     now = datetime.now(ist)
@@ -351,7 +351,6 @@ def parse_archive_api():
                 blob = " ".join([title, organisation, location])
                 if not tender_id or not title or tender_id in seen:
                     continue
-                seen.add(tender_id)
                 if status != "live":
                     continue
                 try:
@@ -368,10 +367,22 @@ def parse_archive_api():
                     logging.info("Skip tender with invalid closing date %s", tender_id)
                     continue
                 normal = normalized_text(blob)
-                if not any(term in normal for term in ["chitlapakkam", "anc colony", "ward 34", "tambaram", "zone 3", "zone iii", "sembakkam"]):
+                # The API searches titles, descriptions, departments and references.
+                # Trust specific locality queries even when the short result fields
+                # omit the matching phrase. Ward 34 is generic, so require a
+                # Tambaram-area marker in the returned metadata.
+                if query == "Ward 34" and not any(term in normal for term in ["tambaram", "chitlapakkam", "sembakkam", "anc colony"]):
                     continue
-                url = item.get("page_url") or item.get("url") or ("https://tenders.reclaimchennai.city/tender/" + tender_id)
-                local = next((label for label, terms in [("Chitlapakkam / Ward 34", ["chitlapakkam", "ward 34"]), ("Tambaram Zone 3", ["tambaram zone 3", "tambaram zone iii", "zone 3", "zone iii"]), ("Sembakkam", ["sembakkam"]), ("Tambaram", ["tambaram"]), ("ANC Colony", ["anc colony"])] if any(term in normal for term in terms)), None)
+                url = (item.get("page_url") or item.get("archive_page") or item.get("url")
+                       or ("https://tenders.reclaimchennai.city/tender/" + tender_id))
+                local = next((label for label, terms in [
+                    ("Chitlapakkam / Ward 34", ["chitlapakkam", "ward 34"]),
+                    ("Tambaram Zone 3", ["tambaram zone 3", "tambaram zone iii"]),
+                    ("Sembakkam", ["sembakkam"]),
+                    ("ANC Colony", ["anc colony"]),
+                    ("Tambaram", ["tambaram"]),
+                ] if any(term in normal for term in terms)), query)
+                seen.add(tender_id)
                 out.append({
                     "id": hashlib.sha256(("tntenders|" + tender_id).encode("utf-8")).hexdigest(),
                     "title": title[:500], "department": organisation or None,
