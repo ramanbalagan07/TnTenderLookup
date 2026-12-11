@@ -160,7 +160,6 @@ def archive_value_text(value):
 
 def archive_locality_context(item, base):
     """Resolve TCMC zone first, then geographic location using the official Zone 3 map."""
-    hierarchy_fields = ["organisation_path", "organisation"]
     detail_fields = [
         "title", "short_name", "organisation", "organisation_path",
         "location", "pincode", "work_description", "place", "portal_fields"
@@ -184,10 +183,18 @@ def archive_locality_context(item, base):
         ]))
         return target_area_label(physical) if physical else None
 
-    hierarchy_area = from_hierarchy(item.get("organisation_path"))
+    hierarchy_area = from_hierarchy(
+        item.get("organisation_path") or item.get("organisation")
+    )
     parts = [archive_value_text(item.get(key)) for key in detail_fields]
     scope_text = clean(" ".join(part for part in parts if part))
     if hierarchy_area == "Tambaram Zone III":
+        physical = clean(" ".join([
+            archive_value_text(item.get("location")),
+            archive_value_text(item.get("place"))
+        ]))
+        if has_conflicting_zone(physical):
+            return None, scope_text
         return hierarchy_area, scope_text
     if hierarchy_area == "OUT_OF_SCOPE":
         return None, scope_text
@@ -222,11 +229,19 @@ def archive_locality_context(item, base):
             response.raise_for_status()
             detail = response.json()
             if isinstance(detail, dict):
-                detail_hierarchy = from_hierarchy(detail.get("organisation_path"))
+                detail_hierarchy = from_hierarchy(
+                    detail.get("organisation_path") or detail.get("organisation")
+                )
                 detail_parts = [archive_value_text(detail.get(key)) for key in detail_fields]
                 detail_text = clean(" ".join(part for part in detail_parts if part))
                 scope_text = clean(" ".join([scope_text, detail_text]))
                 if detail_hierarchy == "Tambaram Zone III":
+                    physical = clean(" ".join([
+                        archive_value_text(detail.get("location")),
+                        archive_value_text(detail.get("place"))
+                    ]))
+                    if has_conflicting_zone(physical):
+                        return None, scope_text
                     return detail_hierarchy, scope_text
                 if detail_hierarchy == "OUT_OF_SCOPE":
                     return None, scope_text
