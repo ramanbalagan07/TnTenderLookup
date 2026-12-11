@@ -335,7 +335,7 @@ def parse_archive_api():
     now = datetime.now(ist)
     for query in queries:
         try:
-            params = {"q": query, "limit": 100, "sort": "published_desc", "status": "live", "published_from": (now.date() - timedelta(days=60)).isoformat()}
+            params = {"q": query, "limit": 100, "sort": "published_desc", "status": "live"}
             next_url = base
             page_count = 0
             while next_url and page_count < 101:
