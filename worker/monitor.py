@@ -17,7 +17,7 @@ import os, re, json, hashlib, logging, smtplib, io
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from email.message import EmailMessage
-from urllib.parse import urljoin
+from urllib.parse import urljoin, quote
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -94,16 +94,73 @@ def has_conflicting_zone(text):
     return any(zone not in ("iii", "3") for zone in zones)
 
 
-def is_target_area(text):
-    """Only Chitlapakkam and Tambaram Corporation Zone III qualify."""
+def target_area_label(text):
+    """Return the one permitted locality, or None for anything outside scope."""
     normal = normalized_text(text)
     if has_conflicting_zone(normal):
-        return False
+        return None
     if "chitlapakkam" in normal:
-        return True
+        return "Chitlapakkam"
     has_tambaram = "tambaram" in normal
     has_zone_three = bool(re.search(r"\bzone\s+(?:iii|3)\b", normal))
-    return has_tambaram and has_zone_three
+    if has_tambaram and has_zone_three:
+        return "Tambaram Zone III"
+    return None
+
+
+def is_target_area(text):
+    return target_area_label(text) is not None
+
+
+def archive_value_text(value):
+    """Flatten archive strings, arrays and objects into searchable text."""
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        return " ".join(
+            f"{key} {archive_value_text(item_value)}"
+            for key, item_value in value.items()
+        )
+    if isinstance(value, (list, tuple, set)):
+        return " ".join(archive_value_text(item_value) for item_value in value)
+    return clean(str(value))
+
+
+def archive_locality_context(item, base):
+    """Use list hierarchy first, then detail fields when the list is inconclusive."""
+    fields = [
+        "title", "short_name", "organisation", "organisation_path",
+        "location", "pincode", "work_description", "place", "portal_fields"
+    ]
+    parts = [archive_value_text(item.get(key)) for key in fields]
+    scope_text = clean(" ".join(part for part in parts if part))
+    area = target_area_label(scope_text)
+    if area:
+        return area, scope_text
+
+    tender_id = clean(str(item.get("tender_id") or ""))
+    detail_url = item.get("api_url") or (
+        base.rstrip("/") + "/" + quote(tender_id, safe="")
+    )
+    if tender_id and detail_url:
+        try:
+            response = SESSION.get(detail_url, timeout=(10, 30))
+            response.raise_for_status()
+            detail = response.json()
+            if isinstance(detail, dict):
+                detail_parts = [archive_value_text(detail.get(key)) for key in fields]
+                scope_text = clean(" ".join([scope_text] + [
+                    part for part in detail_parts if part
+                ]))
+                area = target_area_label(scope_text)
+                if area:
+                    return area, scope_text
+        except Exception as exc:
+            logging.warning(
+                "Could not enrich archive locality for tender %s: %s",
+                tender_id, exc
+            )
+    return None, scope_text
 
 
 def has_tender_signal(text):
@@ -399,34 +456,59 @@ def parse_archive_api():
                     tender_id = clean(str(item.get("tender_id") or ""))
                     title = clean(item.get("title") or "")
                     organisation = clean(item.get("organisation") or "")
+                    organisation_path = item.get("organisation_path") or []
+                    hierarchy = archive_value_text(organisation_path)
                     location = clean(item.get("location") or "")
                     status = clean(item.get("status") or "").lower()
                     published = clean(item.get("published_at") or "")
                     closing = clean(item.get("closing_at") or "")
-                    blob = " ".join([title, organisation, location])
-                    scope_blob = " ".join([title, organisation, location])
                     if not tender_id or not title or tender_id in seen or status != "live":
                         continue
-                    if not is_target_area(scope_blob):
+
+                    local, scope_blob = archive_locality_context(item, base)
+                    # A query hit is not enough: confirm the locality from the
+                    # tender's own title, organisation hierarchy, location,
+                    # work description or place fields.
+                    if not local:
+                        reason = (
+                            "conflicting non-target zone"
+                            if has_conflicting_zone(scope_blob)
+                            else "no Chitlapakkam / Tambaram Zone III evidence"
+                        )
+                        logging.info(
+                            "Archive candidate rejected: id=%s query=%s reason=%s "
+                            "organisation_path=%s location=%s",
+                            tender_id, query, reason, hierarchy or "not provided",
+                            location or "not provided"
+                        )
+                        seen.add(tender_id)
                         continue
+
                     # The archive's own status is authoritative for this import:
                     # retain every record marked live, even when the bid deadline
                     # has passed or the archive has no parseable closing date.
-                    # The closing date remains visible so users can assess it.
                     normal = normalized_text(scope_blob)
                     url = (item.get("page_url") or item.get("archive_page") or item.get("url")
                            or ("https://tenders.reclaimchennai.city/tender/" + tender_id))
-                    local = ("Chitlapakkam" if "chitlapakkam" in normal
-                             else "Tambaram Zone III")
+                    detail_parts = [
+                        archive_value_text(item.get(key))
+                        for key in ["work_description", "place"]
+                    ]
+                    category_blob = clean(" ".join([title, organisation, hierarchy, location] + detail_parts))
+                    if local == "Tambaram Zone III" and "tambaram" not in normalized_text(location):
+                        display_location = f"Tambaram Zone III — {location}" if location else local
+                    else:
+                        display_location = location or local
+                    display_department = hierarchy or organisation or None
                     seen.add(tender_id)
                     out.append({
                         "id": hashlib.sha256(("tntenders|" + tender_id).encode("utf-8")).hexdigest(),
-                        "title": title[:500], "department": organisation or None,
-                        "location": location or local, "published_at": parse_date(published),
-                        "closing_at": parse_date(closing), "estimated_value": None,
-                        "category": classify(blob), "source_url": url, "status": "Live",
+                        "title": title[:500], "department": display_department,
+                        "location": display_location, "published_at": parse_date(published),
+                        "closing_at": parse_date(closing), "estimated_value": item.get("value_inr"),
+                        "category": classify(category_blob), "source_url": url, "status": "Live",
                         "match_reason": ("Source: TN Tender Archive | Scope: " + local + ". Live TN e-Procurement record " + tender_id
-                                         + "; status is live in the archive, not a guarantee that bidding remains open. Verify original government notice.")
+                                         + "; locality checked against archive organisation hierarchy and tender details. Archive live status does not guarantee bidding remains open; verify original government notice.")
                     })
                 next_url = payload.get("next")
             if next_url:
@@ -444,7 +526,7 @@ def purge_out_of_scope_tenders():
         offset = 0
         while True:
             page = (db.table("tenders")
-                    .select("id,title,location,department")
+                    .select("id,title,location,department,match_reason")
                     .range(offset, offset + page_size - 1)
                     .execute().data or [])
             records.extend(page)
@@ -453,12 +535,20 @@ def purge_out_of_scope_tenders():
             offset += page_size
         stale_ids = []
         for row in records:
+            reason = row.get("match_reason") or ""
+            # Preserve records whose strict archive scope was verified from
+            # organisation_path / tender detail fields on import.
+            verified_archive_scope = (
+                reason.startswith("Source: TN Tender Archive | Scope: Chitlapakkam.")
+                or reason.startswith("Source: TN Tender Archive | Scope: Tambaram Zone III.")
+            )
             searchable = " ".join([
                 row.get("title") or "",
                 row.get("location") or "",
                 row.get("department") or "",
+                reason,
             ])
-            if not is_target_area(searchable):
+            if not verified_archive_scope and not is_target_area(searchable):
                 stale_ids.append(row["id"])
         for start in range(0, len(stale_ids), 100):
             batch = stale_ids[start:start + 100]
@@ -476,9 +566,18 @@ def purge_out_of_scope_tenders():
 
 def reconcile_archive_lifecycle(current_live_ids):
     """Mark previously imported archive tenders absent from a complete live sync."""
-    records = (db.table("tenders")
-               .select("id,status,match_reason")
-               .limit(5000).execute().data or [])
+    records = []
+    page_size = 1000
+    offset = 0
+    while True:
+        page = (db.table("tenders")
+                .select("id,status,match_reason")
+                .range(offset, offset + page_size - 1)
+                .execute().data or [])
+        records.extend(page)
+        if len(page) < page_size:
+            break
+        offset += page_size
     archive_records = []
     for row in records:
         reason = row.get("match_reason") or ""
