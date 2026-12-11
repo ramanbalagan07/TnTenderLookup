@@ -208,11 +208,14 @@ def notify_email(t):
     with smtplib.SMTP(host,int(os.getenv("SMTP_PORT","587")),timeout=25) as server:
         server.starttls(); server.login(user,password); server.send_message(msg)
 
-def store_tender(t):
+def store_tender(t, notify_new=True):
     t["id"]=t.get("id") or stable_id(t["source_url"],t["title"])
     old=db.table("tenders").select("id").eq("id",t["id"]).limit(1).execute().data
     db.table("tenders").upsert(t).execute()
     if not old:
+        if not notify_new:
+            logging.info("BASELINE IMPORT (notification suppressed): %s",t["title"])
+            return
         logging.info("NEW TENDER: %s",t["title"])
         payload={"title":"New local tender discovered","body":t["title"][:150],
                  "url":t["source_url"]}
@@ -332,7 +335,7 @@ def parse_archive_api():
     now = datetime.now(ist)
     for query in queries:
         try:
-            response = SESSION.get(base, params={"q": query, "limit": 50, "sort": "published_desc", "status": "live"}, timeout=(15, 45))
+            response = SESSION.get(base, params={"q": query, "limit": 100, "sort": "published_desc", "status": "live"}, timeout=(15, 45))
             response.raise_for_status()
             payload = response.json()
             records = payload.get("results", [])
@@ -398,13 +401,31 @@ def main():
             logging.exception("HTML source failed: %s",name); log_run(name,"error",exc)
     try:
         rows=parse_archive_api()
-        for row in rows: store_tender(row); total+=1
+        # Quietly import the current live-tender set once before enabling alerts.
+        # If even one locality query fails, keep baseline mode for the next run.
+        baseline_mode = False
+        try:
+            baseline_rows = (db.table("source_runs").select("id")
+                             .eq("source_name", "TN tender archive API")
+                             .eq("status", "ok").limit(1).execute().data or [])
+            baseline_mode = not bool(baseline_rows)
+        except Exception:
+            logging.exception("Could not verify tender archive baseline; suppressing first-sync alerts.")
+            baseline_mode = True
+        for row in rows:
+            store_tender(row, notify_new=not baseline_mode)
+            total+=1
         if ARCHIVE_QUERY_ERRORS:
             state = "error" if len(ARCHIVE_QUERY_ERRORS) == 6 else "partial"
             detail = f"{len(rows)} matching live records; failed queries: {', '.join(ARCHIVE_QUERY_ERRORS)}"
+            if baseline_mode:
+                detail += "; baseline not complete, notifications suppressed"
             log_run("TN tender archive API", state, detail)
         else:
-            log_run("TN tender archive API", "ok", f"{len(rows)} matching live records; all locality searches completed")
+            detail = f"{len(rows)} matching live records; all locality searches completed"
+            if baseline_mode:
+                detail += "; initial baseline import, notifications suppressed"
+            log_run("TN tender archive API", "ok", detail)
     except Exception as exc:
         logging.exception("TN tender archive API failed")
         log_run("TN tender archive API", "error", exc)
