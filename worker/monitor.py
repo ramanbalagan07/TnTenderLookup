@@ -92,9 +92,11 @@ ZONE_THREE_LOCALITIES = [
     "bharathipuram", "subash nagar", "bavani nagar", "periyar nagar",
     "postal colony", "postal nagar", "ags colony", "senthil nagar",
     "teachers colony", "arul murugan nandavanam nagar", "muthusamy nagar",
-    "kuppannaicken nagar", "pettai", "vinobaji nagar", "bhavani nagar",
+    "kuppannaicken nagar", "muthusamy pettai", "vinobaji nagar", "bhavani nagar",
     "jain nagar", "maruthi nagar", "krishna nagar", "mgr nagar",
     "anna nagar", "ponniamman nagar", "tanikai nagar", "indira nagar",
+    "kullaran camp", "mdlb colony", "kurinji nagar", "balaji nagar",
+    "padmanabha neethaji nagar", "gomathy nagar", "nehru nagar",
     "sarvamangala nagar", "sadasivam nagar", "mf nagar", "kaushik avenue",
     "tellus avenue", "ptc colony", "sanatorium", "madras institute of technology",
     "kumaran kottam", "tempol"
@@ -548,7 +550,7 @@ def parse_archive_api():
         ("Arul Murugan Nandavanam Nagar", {"q": "Arul Murugan Nandavanam Nagar"}),
         ("Muthusamy Nagar", {"q": "Muthusamy Nagar Tambaram"}),
         ("Kuppannaicken Nagar", {"q": "Kuppannaicken Nagar"}),
-        ("Pettai", {"q": "Pettai Chitlapakkam"}),
+        ("Muthusamy Pettai", {"q": "Muthusamy Pettai"}),
         ("Vinobaji Nagar", {"q": "Vinobaji Nagar Tambaram"}),
         ("Bhavani Nagar", {"q": "Bhavani Nagar Tambaram"}),
         ("Jain Nagar", {"q": "Jain Nagar Tambaram"}),
@@ -568,7 +570,7 @@ def parse_archive_api():
         ("MIT", {"q": "Madras Institute of Technology Tambaram"}),
         ("Kumaran Kottam", {"q": "Kumaran Kottam"}),
         ("Kamarajapuram", {"q": "Kamarajapuram Tambaram"}),
-        ("Temp ol", {"q": "Tempol Chitlapakkam"}),
+        ("Tempol", {"q": "Tempol Chitlapakkam"}),
     ]
     ARCHIVE_QUERY_TOTAL = len(searches)
     out, seen = [], set()
