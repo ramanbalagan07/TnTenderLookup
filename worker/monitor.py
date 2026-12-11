@@ -110,7 +110,7 @@ def normalized_text(value):
 def has_conflicting_zone(text):
     """Reject Zone I, II or IV references; only Tambaram Zone III is in scope."""
     normal = normalized_text(text)
-    zones = re.findall(r"\bzone\s+(i{1,3}|iv|[1-4])\b", normal)
+    zones = re.findall(r"\bzone\s+(i{1,3}|iv|v|[1-5])\b", normal)
     return any(zone not in ("iii", "3") for zone in zones)
 
 
@@ -161,7 +161,7 @@ def archive_locality_context(item, base):
         normal = normalized_text(archive_value_text(value))
         if "tambaram city municipal corporation" not in normal:
             return None
-        zones = re.findall(r"\bzone\s+(i{1,3}|iv|[1-5])\b", normal)
+        zones = re.findall(r"\bzone\s+(i{1,3}|iv|v|[1-5])\b", normal)
         if not zones:
             return None
         return "Tambaram Zone III" if zones[-1] in ("iii", "3") else "OUT_OF_SCOPE"
@@ -514,8 +514,8 @@ def parse_archive_api():
     # not organisation_path. Search the exact Zone III organisation hierarchy
     # and supplement it with named localities/wards on the official Zone 3 map.
     searches = [
-        ("Tambaram City Municipal Corporation", {
-            "org": "Tambaram City Municipal Corporation"
+        ("Zone III organisation path", {
+            "org": "Directorate Of Municipal Administration||Tambaram City Municipal Corporation||ZONE 3 - SEMBAKKAM"
         }),
         ("Chitlapakkam", {"q": "Chitlapakkam"}),
         ("Sembakkam", {"q": "Sembakkam"}),
