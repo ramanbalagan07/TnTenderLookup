@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from urllib.parse import urljoin
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from bs4 import BeautifulSoup
 import feedparser
 from pypdf import PdfReader
@@ -45,6 +47,20 @@ CATEGORIES={
  "Other civic procurement":["tender","procurement","work"]
 }
 SESSION=requests.Session()
+
+retry_strategy = Retry(
+    total=3,
+    connect=3,
+    read=3,
+    backoff_factor=2,
+    status_forcelist=[429, 500, 502, 503, 504],
+    allowed_methods=["GET"]
+)
+
+adapter = HTTPAdapter(max_retries=retry_strategy)
+SESSION.mount("https://", adapter)
+SESSION.mount("http://", adapter)
+
 SESSION.headers.update({"User-Agent":UA})
 
 def classify(text):
@@ -121,7 +137,7 @@ def make_tender(title,url,context="",department=None,published=None,closing=None
 
 def parse_html_source(source):
     url=source["url"]
-    response=SESSION.get(url,timeout=30); response.raise_for_status()
+    response=SESSION.get(url,timeout=(15,60)); response.raise_for_status()
     soup=BeautifulSoup(response.text,"html.parser")
     results=[]
     for a in soup.select(source.get("link_selector","a[href]")):
