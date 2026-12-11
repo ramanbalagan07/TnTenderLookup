@@ -500,12 +500,17 @@ def parse_archive_api():
                     else:
                         display_location = location or local
                     display_department = hierarchy or organisation or None
+                    logging.info(
+                        "Archive candidate accepted: id=%s scope=%s organisation_path=%s location=%s",
+                        tender_id, local, hierarchy or "not provided",
+                        location or "not provided"
+                    )
                     seen.add(tender_id)
                     out.append({
                         "id": hashlib.sha256(("tntenders|" + tender_id).encode("utf-8")).hexdigest(),
                         "title": title[:500], "department": display_department,
                         "location": display_location, "published_at": parse_date(published),
-                        "closing_at": parse_date(closing), "estimated_value": item.get("value_inr"),
+                        "closing_at": parse_date(closing), "estimated_value": clean(str(item.get("value_raw") or "")) or None,
                         "category": classify(category_blob), "source_url": url, "status": "Live",
                         "match_reason": ("Source: TN Tender Archive | Scope: " + local + ". Live TN e-Procurement record " + tender_id
                                          + "; locality checked against archive organisation hierarchy and tender details. Archive live status does not guarantee bidding remains open; verify original government notice.")
