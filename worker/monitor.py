@@ -373,8 +373,6 @@ def parse_archive_api():
     base = os.getenv("TENDER_ARCHIVE_API_URL", "https://api.reclaim.city/tenders/v1/tenders")
     queries = ["Chitlapakkam", "Tambaram Zone 3", "Tambaram Zone III", "Chitlapakkam Ward 34"]
     out, seen = [], set()
-    ist = ZoneInfo("Asia/Kolkata")
-    now = datetime.now(ist)
     for query in queries:
         try:
             params = {"q": query, "limit": 100, "sort": "published_desc", "status": "live"}
@@ -401,27 +399,10 @@ def parse_archive_api():
                         continue
                     if not is_target_area(scope_blob):
                         continue
-                    try:
-                        closing_dt = datetime.fromisoformat(closing.replace("Z", "+00:00"))
-                        if closing_dt.tzinfo is None:
-                            closing_dt = closing_dt.replace(tzinfo=ist)
-                        else:
-                            closing_dt = closing_dt.astimezone(ist)
-                        if published:
-                            published_dt = datetime.fromisoformat(published.replace("Z", "+00:00"))
-                            if published_dt.tzinfo is None:
-                                published_dt = published_dt.replace(tzinfo=ist)
-                            else:
-                                published_dt = published_dt.astimezone(ist)
-                            if published_dt > now + timedelta(days=1):
-                                logging.info("Skip tender with implausible future publication date %s", tender_id)
-                                continue
-                        if closing_dt <= now:
-                            logging.info("Skip expired tender %s", tender_id)
-                            continue
-                    except (ValueError, TypeError):
-                        logging.info("Skip tender with invalid closing date %s", tender_id)
-                        continue
+                    # The archive's own status is authoritative for this import:
+                    # retain every record marked live, even when the bid deadline
+                    # has passed or the archive has no parseable closing date.
+                    # The closing date remains visible so users can assess it.
                     normal = normalized_text(scope_blob)
                     url = (item.get("page_url") or item.get("archive_page") or item.get("url")
                            or ("https://tenders.reclaimchennai.city/tender/" + tender_id))
@@ -433,9 +414,9 @@ def parse_archive_api():
                         "title": title[:500], "department": organisation or None,
                         "location": location or local, "published_at": parse_date(published),
                         "closing_at": parse_date(closing), "estimated_value": None,
-                        "category": classify(blob), "source_url": url, "status": "Open",
+                        "category": classify(blob), "source_url": url, "status": "Live",
                         "match_reason": ("Scope: " + local + ". Live TN e-Procurement record " + tender_id
-                                         + "; indexed by third-party archive. Verify original government notice.")
+                                         + "; status is live in the archive, not a guarantee that bidding remains open. Verify original government notice.")
                     })
                 next_url = payload.get("next")
             if next_url:
