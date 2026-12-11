@@ -3,10 +3,10 @@ import { createClient } from "@supabase/supabase-js";
 export const dynamic = "force-dynamic";
 function isInTargetScope(t: any) {
   const text = [t.title, t.location, t.department].filter(Boolean).join(" ").toLowerCase();
-  const zoneMentions = [...text.matchAll(/\\bzone\\s+(i{1,3}|iv|[1-4])\\b/g)].map(m => m[1]);
+  const zoneMentions = [...text.matchAll(/\bzone\s+(i{1,3}|iv|[1-4])\b/g)].map(m => m[1]);
   if (zoneMentions.some(zone => zone !== "iii" && zone !== "3")) return false;
   if (text.includes("chitlapakkam")) return true;
-  return text.includes("tambaram") && /\\bzone\\s+(iii|3)\\b/.test(text);
+  return text.includes("tambaram") && /\bzone\s+(iii|3)\b/.test(text);
 }
 export async function GET() {
   const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
