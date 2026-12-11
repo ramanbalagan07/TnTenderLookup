@@ -336,7 +336,13 @@ def parse_search_api():
       '"Tambaram Zone 3" tender'
     ])))
     out=[]
-    for q in queries[:5]:
+    # One rotating Google query per daily run: five topic queries cycle
+    # across days, keeping scheduled usage near 30-31 credits per month.
+    if not queries:
+        return out
+    ist_today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    selected_query = queries[ist_today.toordinal() % len(queries)]
+    for q in [selected_query]:
         try:
             r=SESSION.get("https://serpapi.com/search.json",
                 params={"engine":"google","q":q,"api_key":key,"location":"Chennai, Tamil Nadu, India","num":20},
@@ -532,20 +538,45 @@ def main():
             already_used = True
 
         if already_used:
-            log_run(serpapi_name, "skipped", "Daily limit: five discovery searches already reserved or completed today (India time).")
+            log_run(serpapi_name, "skipped", "One SerpAPI discovery search already reserved or completed today (India time).")
         else:
-            log_run(serpapi_name, "ok", "Daily five-search discovery slot reserved; batch started (India time).")
+            # Hard monthly budget: count reservations, not successes, so failures
+            # and manual retries cannot accidentally spend more than 50 credits.
+            ist_zone = ZoneInfo("Asia/Kolkata")
+            month_start = datetime(ist_now.year, ist_now.month, 1, tzinfo=ist_zone)
+            if ist_now.month == 12:
+                next_month = datetime(ist_now.year + 1, 1, 1, tzinfo=ist_zone)
+            else:
+                next_month = datetime(ist_now.year, ist_now.month + 1, 1, tzinfo=ist_zone)
             try:
-                rows=parse_search_api()
-                for row in rows:
-                    is_new=store_tender(row)
-                    if is_new and not suppress_new_notifications:
-                        daily_new_tenders.append(row)
-                    total+=1
-                log_run(serpapi_name, "ok", f"{len(rows)} matching records; daily five-search batch completed")
-            except Exception as exc:
-                logging.exception("Search discovery failed")
-                log_run(serpapi_name, "error", exc)
+                reservations = (db.table("source_runs").select("id")
+                                .eq("source_name", "SerpAPI monthly query reservation")
+                                .gte("checked_at", month_start.astimezone(timezone.utc).isoformat())
+                                .lt("checked_at", next_month.astimezone(timezone.utc).isoformat())
+                                .limit(51).execute().data or [])
+            except Exception:
+                logging.exception("Could not verify monthly SerpAPI budget; skipping to protect quota.")
+                reservations = [None] * 50
+
+            if len(reservations) >= 50:
+                log_run(serpapi_name, "skipped", "Monthly cap reached: 50 SerpAPI search credits reserved this calendar month.")
+            else:
+                # Reserve before making the request; a failed request still counts
+                # toward the cap to guarantee we never exceed the configured budget.
+                log_run("SerpAPI monthly query reservation", "ok",
+                        f"Reserved search {len(reservations) + 1} of 50 for {ist_now.strftime('%Y-%m')}.")
+                log_run(serpapi_name, "ok", "One daily SerpAPI discovery search reserved; batch started (India time).")
+                try:
+                    rows=parse_search_api()
+                    for row in rows:
+                        is_new=store_tender(row)
+                        if is_new and not suppress_new_notifications:
+                            daily_new_tenders.append(row)
+                        total+=1
+                    log_run(serpapi_name, "ok", f"{len(rows)} matching records; one daily search completed")
+                except Exception as exc:
+                    logging.exception("Search discovery failed")
+                    log_run(serpapi_name, "error", exc)
     send_daily_digest(daily_new_tenders)
     logging.info("Run complete. Processed %d matching records; %d new tenders queued for daily digest.",total,len(daily_new_tenders))
 
