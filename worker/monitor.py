@@ -415,7 +415,7 @@ def parse_archive_api():
                         "location": location or local, "published_at": parse_date(published),
                         "closing_at": parse_date(closing), "estimated_value": None,
                         "category": classify(blob), "source_url": url, "status": "Live",
-                        "match_reason": ("Scope: " + local + ". Live TN e-Procurement record " + tender_id
+                        "match_reason": ("Source: TN Tender Archive | Scope: " + local + ". Live TN e-Procurement record " + tender_id
                                          + "; status is live in the archive, not a guarantee that bidding remains open. Verify original government notice.")
                     })
                 next_url = payload.get("next")
@@ -453,6 +453,41 @@ def purge_out_of_scope_tenders():
     except Exception:
         logging.exception("Could not clean previously imported out-of-scope tenders.")
         return 0
+
+
+def reconcile_archive_lifecycle(current_live_ids):
+    """Mark previously imported archive tenders absent from a complete live sync."""
+    records = (db.table("tenders")
+               .select("id,status,match_reason")
+               .limit(5000).execute().data or [])
+    archive_records = []
+    for row in records:
+        reason = row.get("match_reason") or ""
+        is_archive_record = (
+            reason.startswith("Source: TN Tender Archive |")
+            or reason.startswith("Scope:")
+            or "Live TN e-Procurement record" in reason
+        )
+        if is_archive_record:
+            archive_records.append(row)
+
+    stale_ids = [
+        row["id"] for row in archive_records
+        if row.get("id") not in current_live_ids
+        and row.get("status") != "No Longer Live"
+    ]
+    changed = 0
+    for start in range(0, len(stale_ids), 100):
+        batch = stale_ids[start:start + 100]
+        response = (db.table("tenders")
+                    .update({"status": "No Longer Live"})
+                    .in_("id", batch).execute())
+        changed += len(response.data or [])
+    logging.info(
+        "Archive lifecycle reconciliation: %d currently live; %d marked No Longer Live.",
+        len(current_live_ids), changed
+    )
+    return changed
 
 
 def log_run(name,status,detail):
@@ -504,13 +539,27 @@ def main():
             if is_new and not baseline_mode:
                 daily_new_tenders.append(row)
             total+=1
+
         if ARCHIVE_QUERY_ERRORS:
+            # Never change stored lifecycle states on an incomplete archive sync.
+            skipped_detail = (
+                "Skipped because not all locality searches completed: "
+                + ", ".join(ARCHIVE_QUERY_ERRORS)
+            )
+            log_run("TN tender archive lifecycle", "skipped", skipped_detail)
             state = "error" if len(ARCHIVE_QUERY_ERRORS) == 4 else "partial"
             detail = f"{len(rows)} matching live records; failed queries: {', '.join(ARCHIVE_QUERY_ERRORS)}"
             if baseline_mode:
                 detail += "; baseline not complete, notifications suppressed"
             log_run("TN tender archive API", state, detail)
         else:
+            current_live_ids = {row["id"] for row in rows if row.get("id")}
+            changed = reconcile_archive_lifecycle(current_live_ids)
+            log_run(
+                "TN tender archive lifecycle", "ok",
+                f"Complete live sync: {len(current_live_ids)} currently live; "
+                f"{changed} previously stored records marked No Longer Live."
+            )
             detail = f"{len(rows)} matching live records; all locality searches completed"
             if baseline_mode:
                 detail += "; initial baseline import, notifications suppressed"
