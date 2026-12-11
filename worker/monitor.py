@@ -325,7 +325,7 @@ def parse_search_api():
     return out
 
 def parse_archive_api():
-    """Discover tenders via the public Reclaim City index of TN e-Procurement."""
+    """Discover live TN e-procurement tenders through the public Reclaim City index."""
     global ARCHIVE_QUERY_ERRORS
     ARCHIVE_QUERY_ERRORS = []
     base = os.getenv("TENDER_ARCHIVE_API_URL", "https://api.reclaim.city/tenders/v1/tenders")
@@ -335,63 +335,65 @@ def parse_archive_api():
     now = datetime.now(ist)
     for query in queries:
         try:
-            response = SESSION.get(base, params={"q": query, "limit": 100, "sort": "published_desc", "status": "live"}, timeout=(15, 45))
-            response.raise_for_status()
-            payload = response.json()
-            records = payload.get("results", [])
-            logging.info("Tender archive query %s: count=%s returned=%s", query, payload.get("count", "unknown"), len(records))
-            for item in records:
-                tender_id = clean(str(item.get("tender_id") or ""))
-                title = clean(item.get("title") or "")
-                organisation = clean(item.get("organisation") or "")
-                location = clean(item.get("location") or "")
-                status = clean(item.get("status") or "").lower()
-                published = clean(item.get("published_at") or "")
-                closing = clean(item.get("closing_at") or "")
-                blob = " ".join([title, organisation, location])
-                if not tender_id or not title or tender_id in seen:
-                    continue
-                if status != "live":
-                    continue
-                try:
-                    closing_dt = datetime.fromisoformat(closing.replace("Z", "+00:00"))
-                    if closing_dt.tzinfo is None:
-                        # Archive timestamps are published in Indian Standard Time.
-                        closing_dt = closing_dt.replace(tzinfo=ist)
-                    else:
-                        closing_dt = closing_dt.astimezone(ist)
-                    if closing_dt <= now:
-                        logging.info("Skip expired tender %s", tender_id)
+            params = {"q": query, "limit": 100, "sort": "published_desc", "status": "live"}
+            next_url = base
+            page_count = 0
+            while next_url and page_count < 100:
+                response = SESSION.get(next_url, params=params if page_count == 0 else None, timeout=(15, 45))
+                response.raise_for_status()
+                payload = response.json()
+                records = payload.get("results", [])
+                page_count += 1
+                logging.info("Tender archive query %s page %d: total=%s returned=%s", query, page_count, payload.get("count", "unknown"), len(records))
+                for item in records:
+                    tender_id = clean(str(item.get("tender_id") or ""))
+                    title = clean(item.get("title") or "")
+                    organisation = clean(item.get("organisation") or "")
+                    location = clean(item.get("location") or "")
+                    status = clean(item.get("status") or "").lower()
+                    published = clean(item.get("published_at") or "")
+                    closing = clean(item.get("closing_at") or "")
+                    blob = " ".join([title, organisation, location])
+                    if not tender_id or not title or tender_id in seen or status != "live":
                         continue
-                except (ValueError, TypeError):
-                    logging.info("Skip tender with invalid closing date %s", tender_id)
-                    continue
-                normal = normalized_text(blob)
-                # The API searches titles, descriptions, departments and references.
-                # Trust specific locality queries even when the short result fields
-                # omit the matching phrase. Ward 34 is generic, so require a
-                # Tambaram-area marker in the returned metadata.
-                if query == "Ward 34" and not any(term in normal for term in ["tambaram", "chitlapakkam", "sembakkam", "anc colony"]):
-                    continue
-                url = (item.get("page_url") or item.get("archive_page") or item.get("url")
-                       or ("https://tenders.reclaimchennai.city/tender/" + tender_id))
-                local = next((label for label, terms in [
-                    ("Chitlapakkam / Ward 34", ["chitlapakkam", "ward 34"]),
-                    ("Tambaram Zone 3", ["tambaram zone 3", "tambaram zone iii"]),
-                    ("Sembakkam", ["sembakkam"]),
-                    ("ANC Colony", ["anc colony"]),
-                    ("Tambaram", ["tambaram"]),
-                ] if any(term in normal for term in terms)), query)
-                seen.add(tender_id)
-                out.append({
-                    "id": hashlib.sha256(("tntenders|" + tender_id).encode("utf-8")).hexdigest(),
-                    "title": title[:500], "department": organisation or None,
-                    "location": location or local, "published_at": parse_date(published),
-                    "closing_at": parse_date(closing), "estimated_value": None,
-                    "category": classify(blob), "source_url": url, "status": "Open",
-                    "match_reason": "Live TN e-Procurement record " + tender_id + "; indexed by third-party archive. Verify original government notice."
-                })
-        except Exception as exc:
+                    try:
+                        closing_dt = datetime.fromisoformat(closing.replace("Z", "+00:00"))
+                        if closing_dt.tzinfo is None:
+                            closing_dt = closing_dt.replace(tzinfo=ist)
+                        else:
+                            closing_dt = closing_dt.astimezone(ist)
+                        if closing_dt <= now:
+                            logging.info("Skip expired tender %s", tender_id)
+                            continue
+                    except (ValueError, TypeError):
+                        logging.info("Skip tender with invalid closing date %s", tender_id)
+                        continue
+                    normal = normalized_text(blob)
+                    # Ward number alone is ambiguous; require a Tambaram-area marker.
+                    if query == "Ward 34" and not any(term in normal for term in ["tambaram", "chitlapakkam", "sembakkam", "anc colony"]):
+                        continue
+                    url = (item.get("page_url") or item.get("archive_page") or item.get("url")
+                           or ("https://tenders.reclaimchennai.city/tender/" + tender_id))
+                    local = next((label for label, terms in [
+                        ("Chitlapakkam / Ward 34", ["chitlapakkam", "ward 34"]),
+                        ("Tambaram Zone 3", ["tambaram zone 3", "tambaram zone iii"]),
+                        ("Sembakkam", ["sembakkam"]),
+                        ("ANC Colony", ["anc colony"]),
+                        ("Tambaram", ["tambaram"]),
+                    ] if any(term in normal for term in terms)), query)
+                    seen.add(tender_id)
+                    out.append({
+                        "id": hashlib.sha256(("tntenders|" + tender_id).encode("utf-8")).hexdigest(),
+                        "title": title[:500], "department": organisation or None,
+                        "location": location or local, "published_at": parse_date(published),
+                        "closing_at": parse_date(closing), "estimated_value": None,
+                        "category": classify(blob), "source_url": url, "status": "Open",
+                        "match_reason": "Live TN e-Procurement record " + tender_id + "; indexed by third-party archive. Verify original government notice."
+                    })
+                next_url = payload.get("next")
+            if next_url:
+                ARCHIVE_QUERY_ERRORS.append(query + " (pagination exceeded 10,000-row API ceiling)")
+        except Exception:
             ARCHIVE_QUERY_ERRORS.append(query)
             logging.exception("Tender archive query failed (%s)", query)
     return out
