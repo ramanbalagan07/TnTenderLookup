@@ -15,6 +15,7 @@ discovery routes. Verify all notices against the original government source.
 """
 import os, re, json, hashlib, logging, smtplib, io
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from email.message import EmailMessage
 from urllib.parse import urljoin
 import requests
@@ -206,7 +207,7 @@ def notify_email(t):
         server.starttls(); server.login(user,password); server.send_message(msg)
 
 def store_tender(t):
-    t["id"]=stable_id(t["source_url"],t["title"])
+    t["id"]=t.get("id") or stable_id(t["source_url"],t["title"])
     old=db.table("tenders").select("id").eq("id",t["id"]).limit(1).execute().data
     db.table("tenders").upsert(t).execute()
     if not old:
@@ -323,7 +324,8 @@ def parse_archive_api():
     base = os.getenv("TENDER_ARCHIVE_API_URL", "https://api.reclaim.city/tenders/v1/tenders")
     queries = ["Tambaram", "Chitlapakkam", "Ward 34", "Tambaram Zone 3", "Sembakkam", "ANC Colony"]
     out, seen = [], set()
-    now = datetime.now(timezone.utc)
+    ist = ZoneInfo("Asia/Kolkata")
+    now = datetime.now(ist)
     for query in queries:
         try:
             response = SESSION.get(base, params={"q": query, "limit": 50, "sort": "published_desc", "status": "live"}, timeout=(15, 45))
@@ -348,7 +350,10 @@ def parse_archive_api():
                 try:
                     closing_dt = datetime.fromisoformat(closing.replace("Z", "+00:00"))
                     if closing_dt.tzinfo is None:
-                        closing_dt = closing_dt.replace(tzinfo=timezone.utc)
+                        # Archive timestamps are published in Indian Standard Time.
+                        closing_dt = closing_dt.replace(tzinfo=ist)
+                    else:
+                        closing_dt = closing_dt.astimezone(ist)
                     if closing_dt <= now:
                         logging.info("Skip expired tender %s", tender_id)
                         continue
@@ -400,12 +405,39 @@ def main():
         log_run("RSS/Atom feeds","ok",f"{len(rows)} matching records")
     except Exception as exc:
         logging.exception("Feed source failed"); log_run("RSS/Atom feeds","error",exc)
-    try:
-        rows=parse_search_api()
-        for row in rows: store_tender(row); total+=1
-        log_run("Google indexed public notices via SerpAPI","ok",f"{len(rows)} matching records" if os.getenv("SERPAPI_API_KEY") else "Skipped: SERPAPI_API_KEY not configured")
-    except Exception as exc:
-        logging.exception("Search discovery failed"); log_run("Google indexed public notices via SerpAPI","error",exc)
+    serpapi_name = "Google indexed public notices via SerpAPI"
+    if not os.getenv("SERPAPI_API_KEY"):
+        log_run(serpapi_name, "skipped", "SERPAPI_API_KEY not configured")
+    else:
+        # Supabase stores checked_at in UTC; compare its India-local calendar date.
+        # Reserve the daily slot before calling SerpAPI so a failed run cannot
+        # repeatedly consume the monthly quota on every half-hour worker cycle.
+        ist_now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        try:
+            recent = (db.table("source_runs").select("checked_at")
+                      .eq("source_name", serpapi_name)
+                      .order("checked_at", desc=True).limit(1).execute().data or [])
+            already_used = False
+            if recent and recent[0].get("checked_at"):
+                last = datetime.fromisoformat(recent[0]["checked_at"].replace("Z", "+00:00"))
+                if last.tzinfo is None:
+                    last = last.replace(tzinfo=timezone.utc)
+                already_used = last.astimezone(ZoneInfo("Asia/Kolkata")).date() == ist_now.date()
+        except Exception:
+            logging.exception("Could not check SerpAPI daily quota; skipping to protect quota.")
+            already_used = True
+
+        if already_used:
+            log_run(serpapi_name, "skipped", "Daily limit: five discovery searches already reserved or completed today (India time).")
+        else:
+            log_run(serpapi_name, "running", "Daily five-search discovery slot reserved (India time).")
+            try:
+                rows=parse_search_api()
+                for row in rows: store_tender(row); total+=1
+                log_run(serpapi_name, "ok", f"{len(rows)} matching records; daily five-search batch completed")
+            except Exception as exc:
+                logging.exception("Search discovery failed")
+                log_run(serpapi_name, "error", exc)
     logging.info("Run complete. Processed %d matching records.",total)
 
 if __name__=="__main__": main()
