@@ -90,6 +90,8 @@ AREA_TERMS = [
     "tambaram zone iii", "zone 3 tambaram", "tambaram",
 ]
 
+ARCHIVE_QUERY_ERRORS = []
+
 
 def normalized_text(value):
     return re.sub(r"[^a-z0-9]+", " ", clean(value).lower()).strip()
@@ -321,6 +323,8 @@ def parse_search_api():
 
 def parse_archive_api():
     """Discover tenders via the public Reclaim City index of TN e-Procurement."""
+    global ARCHIVE_QUERY_ERRORS
+    ARCHIVE_QUERY_ERRORS = []
     base = os.getenv("TENDER_ARCHIVE_API_URL", "https://api.reclaim.city/tenders/v1/tenders")
     queries = ["Tambaram", "Chitlapakkam", "Ward 34", "Tambaram Zone 3", "Sembakkam", "ANC Colony"]
     out, seen = [], set()
@@ -374,8 +378,8 @@ def parse_archive_api():
                     "match_reason": "Live TN e-Procurement record " + tender_id + "; indexed by third-party archive. Verify original government notice."
                 })
         except Exception as exc:
+            ARCHIVE_QUERY_ERRORS.append(query)
             logging.exception("Tender archive query failed (%s)", query)
-            log_run("TN tender archive API", "error", str(exc))
     return out
 
 def log_run(name,status,detail):
@@ -395,7 +399,12 @@ def main():
     try:
         rows=parse_archive_api()
         for row in rows: store_tender(row); total+=1
-        log_run("TN tender archive API", "ok", f"{len(rows)} matching live records")
+        if ARCHIVE_QUERY_ERRORS:
+            state = "error" if len(ARCHIVE_QUERY_ERRORS) == 6 else "partial"
+            detail = f"{len(rows)} matching live records; failed queries: {', '.join(ARCHIVE_QUERY_ERRORS)}"
+            log_run("TN tender archive API", state, detail)
+        else:
+            log_run("TN tender archive API", "ok", f"{len(rows)} matching live records; all locality searches completed")
     except Exception as exc:
         logging.exception("TN tender archive API failed")
         log_run("TN tender archive API", "error", exc)
