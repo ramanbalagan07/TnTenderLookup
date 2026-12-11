@@ -26,12 +26,12 @@ The worker does **not** solve or bypass CAPTCHA on the government portal.
 
 ## Monitoring coverage
 
-The current archive searches cover:
-- Chitlapakkam
-- Tambaram Corporation Zone III
-- Chitlapakkam Ward 34 as a discovery phrase, but only when the returned record also identifies Chitlapakkam or Zone III
+The archive worker first queries the exact organisation chain:
+`Directorate Of Municipal Administration → Tambaram City Municipal Corporation → ZONE 3 - SEMBAKKAM`.
 
-The Tambaram Corporation public notice page and optional SerpAPI searches are subject to the same strict locality check. Generic Tambaram results, other zones, Sembakkam, ANC Colony as a standalone location, and multi-area tenders without an explicit Chitlapakkam / Zone III match are excluded. RSS/Atom support remains available, but no feeds are currently configured.
+It also searches the mapped Zone III localities and wards (including Chitlapakkam, Sembakkam, Gowriwakkam, Rajakilpakkam, Hasthinapuram, Nemilicherry, Bharathipuram, Subash Nagar and Wards 22, 23, 25, 34–44). Every result is checked against its structured `organisation_path`; a keyword search hit by itself is never enough. This matters because the archive's `q` parameter searches title, description, department and reference, not the organisation hierarchy. Other corporation zones are rejected based on their actual organisation chain.
+
+The Tambaram Corporation public notice page and optional SerpAPI searches are subject to the same strict locality check. RSS/Atom support remains available, but no feeds are currently configured.
 
 ## Scheduled monitoring
 
