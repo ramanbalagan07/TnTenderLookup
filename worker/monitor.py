@@ -2,6 +2,7 @@
 Scheduled tender discovery worker.
 
 Supported source adapters:
+- Public TN tender archive API (third-party index of tntenders.gov.in)
 - RSS/Atom feeds (RSS_FEEDS)
 - Public HTML pages (PUBLIC_LISTING_SOURCES)
 - SerpAPI Google Search (SERPAPI_API_KEY), for indexed public notices
@@ -317,6 +318,61 @@ def parse_search_api():
         except Exception as e: logging.warning("Search query failed (%s): %s",q,e)
     return out
 
+def parse_archive_api():
+    """Discover tenders via the public Reclaim City index of TN e-Procurement."""
+    base = os.getenv("TENDER_ARCHIVE_API_URL", "https://api.reclaim.city/tenders/v1/tenders")
+    queries = ["Tambaram", "Chitlapakkam", "Ward 34", "Tambaram Zone 3", "Sembakkam", "ANC Colony"]
+    out, seen = [], set()
+    now = datetime.now(timezone.utc)
+    for query in queries:
+        try:
+            response = SESSION.get(base, params={"q": query, "limit": 50, "sort": "published_desc", "status": "live"}, timeout=(15, 45))
+            response.raise_for_status()
+            payload = response.json()
+            records = payload.get("results", [])
+            logging.info("Tender archive query %s: count=%s returned=%s", query, payload.get("count", "unknown"), len(records))
+            for item in records:
+                tender_id = clean(str(item.get("tender_id") or ""))
+                title = clean(item.get("title") or "")
+                organisation = clean(item.get("organisation") or "")
+                location = clean(item.get("location") or "")
+                status = clean(item.get("status") or "").lower()
+                published = clean(item.get("published_at") or "")
+                closing = clean(item.get("closing_at") or "")
+                blob = " ".join([title, organisation, location])
+                if not tender_id or not title or tender_id in seen:
+                    continue
+                seen.add(tender_id)
+                if status != "live":
+                    continue
+                try:
+                    closing_dt = datetime.fromisoformat(closing.replace("Z", "+00:00"))
+                    if closing_dt.tzinfo is None:
+                        closing_dt = closing_dt.replace(tzinfo=timezone.utc)
+                    if closing_dt <= now:
+                        logging.info("Skip expired tender %s", tender_id)
+                        continue
+                except (ValueError, TypeError):
+                    logging.info("Skip tender with invalid closing date %s", tender_id)
+                    continue
+                normal = normalized_text(blob)
+                if not any(term in normal for term in ["chitlapakkam", "anc colony", "ward 34", "tambaram", "zone 3", "zone iii", "sembakkam"]):
+                    continue
+                url = item.get("page_url") or item.get("url") or ("https://tenders.reclaimchennai.city/tender/" + tender_id)
+                local = next((label for label, terms in [("Chitlapakkam / Ward 34", ["chitlapakkam", "ward 34"]), ("Tambaram Zone 3", ["tambaram zone 3", "tambaram zone iii", "zone 3", "zone iii"]), ("Sembakkam", ["sembakkam"]), ("Tambaram", ["tambaram"]), ("ANC Colony", ["anc colony"])] if any(term in normal for term in terms)), None)
+                out.append({
+                    "id": hashlib.sha256(("tntenders|" + tender_id).encode("utf-8")).hexdigest(),
+                    "title": title[:500], "department": organisation or None,
+                    "location": location or local, "published_at": parse_date(published),
+                    "closing_at": parse_date(closing), "estimated_value": None,
+                    "category": classify(blob), "source_url": url, "status": "Open",
+                    "match_reason": "Live TN e-Procurement record " + tender_id + "; indexed by third-party archive. Verify original government notice."
+                })
+        except Exception as exc:
+            logging.exception("Tender archive query failed (%s)", query)
+            log_run("TN tender archive API", "error", str(exc))
+    return out
+
 def log_run(name,status,detail):
     try: db.table("source_runs").insert({"source_name":name,"status":status,"detail":str(detail)[:1500]}).execute()
     except Exception: logging.exception("Could not log source run")
@@ -331,6 +387,13 @@ def main():
             log_run(name,"ok",f"{len(rows)} matching records")
         except Exception as exc:
             logging.exception("HTML source failed: %s",name); log_run(name,"error",exc)
+    try:
+        rows=parse_archive_api()
+        for row in rows: store_tender(row); total+=1
+        log_run("TN tender archive API", "ok", f"{len(rows)} matching live records")
+    except Exception as exc:
+        logging.exception("TN tender archive API failed")
+        log_run("TN tender archive API", "error", exc)
     try:
         rows=parse_feeds()
         for row in rows: store_tender(row); total+=1
