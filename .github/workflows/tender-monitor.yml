@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "30 1 * * *"  # 07:00 Asia/Kolkata
   workflow_dispatch:
+
+concurrency:
+  group: tender-monitor
+  cancel-in-progress: false
+
 jobs:
   monitor:
     runs-on: ubuntu-latest
