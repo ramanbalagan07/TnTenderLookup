@@ -69,12 +69,52 @@ def classify(text):
         if any(term in low for term in terms): return category
     return "Other civic procurement"
 
+
+TENDER_TERMS = [
+    "tender", "e-tender", "quotation", "procurement",
+    "bid invitation", "invitation to bid",
+    "notice inviting tender", "notice inviting",
+    "nit", "request for proposal", "rfp",
+    "request for quotation", "rfq",
+    "expression of interest", "eoi"
+]
+
+NOISE_TERMS = [
+    "skip to content",
+    "scroll back to top",
+    "property top defaulter list",
+    "zone boundary",
+    "city map"
+]
+
 def matches(text):
-    low=re.sub(r"\s+"," ",text.lower())
-    # Direct Chitlapakkam locality or a ward/zone designation plus Tambaram context.
-    if any(k in low for k in KEYWORDS): return True
-    if "tambaram" in low and ("ward 34" in low or "ward no. 34" in low or "ward no 34" in low or "zone 3" in low or "zone iii" in low): return True
+    low = re.sub(r"\s+", " ", text.lower())
+
+    # Reject obvious navigation and irrelevant page content.
+    if any(term in low for term in NOISE_TERMS):
+        return False
+
+    # Require actual procurement/tender language.
+    has_tender_signal = any(term in low for term in TENDER_TERMS)
+
+    if not has_tender_signal:
+        return False
+
+    # Chitlapakkam and ANC Colony.
+    if any(term in low for term in [
+        "chitlapakkam",
+        "anc colony",
+        "chitlapakkam lake",
+        "ward 34"
+    ]):
+        return True
+
+    # Tambaram-wide opportunities.
+    if "tambaram" in low:
+        return True
+
     return False
+
 
 def stable_id(url,title):
     return hashlib.sha256((url.strip()+"|"+title.strip()).encode()).hexdigest()
@@ -145,9 +185,24 @@ def parse_html_source(source):
         href=a.get("href")
         if not title or not href: continue
         full=urljoin(url,href)
-        parent=clean(a.parent.get_text(" ",strip=True)) if a.parent else title
-        # Skip generic navigation labels.
-        if len(title)<12 and len(parent)<25: continue
+# Use the nearest meaningful notice container,
+# rather than accidentally matching the entire page.
+container = a.find_parent(["li", "tr", "article"])
+
+if container is None:
+    container = a.parent
+
+parent = clean(container.get_text(" ", strip=True)) if container else title
+
+# Avoid broad page-level context.
+if len(parent) > 1200:
+    parent = title
+
+if len(title) < 12 or len(parent) < 20:
+    continue
+
+if any(term in title.lower() for term in NOISE_TERMS):
+    continue
         t=make_tender(title,full,parent)
         if t: results.append(t)
         if full.lower().endswith(".pdf") and (matches(title+" "+parent) or source.get("parse_all_pdfs")):
