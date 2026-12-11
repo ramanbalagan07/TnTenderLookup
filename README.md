@@ -18,6 +18,8 @@ The Reclaim City API is a third-party, read-only archive/index. It is **not** a 
 
 The worker requests records marked live and accepts only records explicitly identifying Chitlapakkam or Tambaram Corporation Zone III. It retains every archive-live record even when the bid closing date has passed or is missing; the source's live status does not guarantee that bidding remains open, so check the published closing date and original notice. A generic mention of Tambaram, other corporation zones, nearby localities and multi-area matches without the target locality are excluded. It follows API pagination. The dashboard links to the archive detail page; use that page to find the notice documents and verify the tender, original government publication, dates and corrigenda before taking action.
 
+After a complete archive sync, previously imported archive tenders that are no longer returned by the archive's live searches are marked **No Longer Live**. This is a source-listing status only; it does not tell us whether the tender was awarded, cancelled, withdrawn or simply removed from the live index. The old tender record is retained. Status reconciliation is skipped whenever any locality search or pagination fails, preventing an incomplete search from incorrectly changing existing records. If a tender later appears live again, its record is updated back to **Live**.
+
 A successful archive API request does not prove that every tender on the government portal has been discovered. The schedule is daily, so notices first published after the daily check will normally be found on the next successful check, subject to the archive's own ingestion delay.
 
 The worker does **not** solve or bypass CAPTCHA on the government portal.
