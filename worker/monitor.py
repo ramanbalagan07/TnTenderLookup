@@ -80,16 +80,30 @@ NOISE_TERMS = [
     "public announcement", "general announcement",
 ]
 
-AREA_TERMS = [
-    "chitlapakkam", "anc colony", "ward 34", "tambaram zone 3",
-    "tambaram zone iii", "zone 3 tambaram", "tambaram",
-]
-
 ARCHIVE_QUERY_ERRORS = []
 
 
 def normalized_text(value):
     return re.sub(r"[^a-z0-9]+", " ", clean(value).lower()).strip()
+
+
+def has_conflicting_zone(text):
+    """Reject Zone I, II or IV references; only Tambaram Zone III is in scope."""
+    normal = normalized_text(text)
+    zones = re.findall(r"\bzone\s+(i{1,3}|iv|[1-4])\b", normal)
+    return any(zone not in ("iii", "3") for zone in zones)
+
+
+def is_target_area(text):
+    """Only Chitlapakkam and Tambaram Corporation Zone III qualify."""
+    normal = normalized_text(text)
+    if has_conflicting_zone(normal):
+        return False
+    if "chitlapakkam" in normal:
+        return True
+    has_tambaram = "tambaram" in normal
+    has_zone_three = bool(re.search(r"\bzone\s+(?:iii|3)\b", normal))
+    return has_tambaram and has_zone_three
 
 
 def has_tender_signal(text):
@@ -115,7 +129,7 @@ def matches(text, title=None, allow_document_body=False):
     if not (procurement_in_title or procurement_in_body):
         return False
 
-    return any(term in context_text for term in AREA_TERMS)
+    return is_target_area(context_text)
 
 
 def stable_id(url, title):
@@ -244,12 +258,13 @@ def store_tender(t):
 
 def make_tender(title,url,context="",department=None,published=None,closing=None,
                 allow_document_body=False):
-    blob=clean(title+" "+context)
+    blob=clean(title+" "+context+" "+(department or ""))
     if not title or not matches(blob, title=title, allow_document_body=allow_document_body):
         return None
+    local_area = ("Chitlapakkam" if "chitlapakkam" in normalized_text(blob)
+                  else "Tambaram Zone III")
     return {"title":clean(title)[:500],"department":department,
-            "location":next((k for k in ["Chitlapakkam","ANC Colony","Ward 34","Tambaram Zone 3"]
-                             if k.lower() in blob.lower()),None),
+            "location":local_area,
             "published_at":parse_date(published),"closing_at":parse_date(closing),
             "estimated_value":None,"category":classify(blob),"source_url":url,
             "status":"Open","match_reason":"Matched locality/ward/zone text; verify notice."}
@@ -325,9 +340,9 @@ def parse_search_api():
     if not key: return []
     queries=json.loads(os.getenv("SEARCH_QUERIES",json.dumps([
       'site:tntenders.gov.in "Chitlapakkam" tender',
-      'site:tntenders.gov.in "Tambaram" "Ward 34" tender',
-      'site:tnurbantree.tn.gov.in/tambaram tender',
-      '"Chitlapakkam" "tender" Tamil Nadu',
+      'site:tntenders.gov.in "Tambaram Zone III" tender',
+      'site:tnurbantree.tn.gov.in/tambaram "Zone III" tender',
+      '"Chitlapakkam" tender Tamil Nadu',
       '"Tambaram Zone 3" tender'
     ])))
     out=[]
@@ -356,7 +371,7 @@ def parse_archive_api():
     global ARCHIVE_QUERY_ERRORS
     ARCHIVE_QUERY_ERRORS = []
     base = os.getenv("TENDER_ARCHIVE_API_URL", "https://api.reclaim.city/tenders/v1/tenders")
-    queries = ["Tambaram", "Chitlapakkam", "Chitlapakkam Lake", "Tambaram Zone 3", "Tambaram Zone III", "Sembakkam", "ANC Colony", "Ward 34"]
+    queries = ["Chitlapakkam", "Tambaram Zone 3", "Tambaram Zone III", "Chitlapakkam Ward 34"]
     out, seen = [], set()
     ist = ZoneInfo("Asia/Kolkata")
     now = datetime.now(ist)
@@ -381,7 +396,10 @@ def parse_archive_api():
                     published = clean(item.get("published_at") or "")
                     closing = clean(item.get("closing_at") or "")
                     blob = " ".join([title, organisation, location])
+                    scope_blob = " ".join([title, organisation, location])
                     if not tender_id or not title or tender_id in seen or status != "live":
+                        continue
+                    if not is_target_area(scope_blob):
                         continue
                     try:
                         closing_dt = datetime.fromisoformat(closing.replace("Z", "+00:00"))
@@ -404,19 +422,11 @@ def parse_archive_api():
                     except (ValueError, TypeError):
                         logging.info("Skip tender with invalid closing date %s", tender_id)
                         continue
-                    normal = normalized_text(blob)
-                    # Ward number alone is ambiguous; require a Tambaram-area marker.
-                    if query == "Ward 34" and not any(term in normal for term in ["tambaram", "chitlapakkam", "sembakkam", "anc colony"]):
-                        continue
+                    normal = normalized_text(scope_blob)
                     url = (item.get("page_url") or item.get("archive_page") or item.get("url")
                            or ("https://tenders.reclaimchennai.city/tender/" + tender_id))
-                    local = next((label for label, terms in [
-                        ("Chitlapakkam / Ward 34", ["chitlapakkam", "ward 34"]),
-                        ("Tambaram Zone 3", ["tambaram zone 3", "tambaram zone iii"]),
-                        ("Sembakkam", ["sembakkam"]),
-                        ("ANC Colony", ["anc colony"]),
-                        ("Tambaram", ["tambaram"]),
-                    ] if any(term in normal for term in terms)), query)
+                    local = ("Chitlapakkam" if "chitlapakkam" in normal
+                             else "Tambaram Zone III")
                     seen.add(tender_id)
                     out.append({
                         "id": hashlib.sha256(("tntenders|" + tender_id).encode("utf-8")).hexdigest(),
@@ -424,7 +434,8 @@ def parse_archive_api():
                         "location": location or local, "published_at": parse_date(published),
                         "closing_at": parse_date(closing), "estimated_value": None,
                         "category": classify(blob), "source_url": url, "status": "Open",
-                        "match_reason": "Live TN e-Procurement record " + tender_id + "; indexed by third-party archive. Verify original government notice."
+                        "match_reason": ("Scope: " + local + ". Live TN e-Procurement record " + tender_id
+                                         + "; indexed by third-party archive. Verify original government notice.")
                     })
                 next_url = payload.get("next")
             if next_url:
@@ -434,6 +445,35 @@ def parse_archive_api():
             logging.exception("Tender archive query failed (%s)", query)
     return out
 
+def purge_out_of_scope_tenders():
+    """Remove records imported by the previous broad Tambaram locality filter."""
+    try:
+        records = (db.table("tenders")
+                   .select("id,title,location,department")
+                   .limit(5000).execute().data or [])
+        stale_ids = []
+        for row in records:
+            searchable = " ".join([
+                row.get("title") or "",
+                row.get("location") or "",
+                row.get("department") or "",
+            ])
+            if not is_target_area(searchable):
+                stale_ids.append(row["id"])
+        for start in range(0, len(stale_ids), 100):
+            batch = stale_ids[start:start + 100]
+            if batch:
+                db.table("tenders").delete().in_("id", batch).execute()
+        if stale_ids:
+            logging.info("Removed %d previously stored tender(s) outside Chitlapakkam / Tambaram Zone III.", len(stale_ids))
+        else:
+            logging.info("No out-of-scope tender records to remove.")
+        return len(stale_ids)
+    except Exception:
+        logging.exception("Could not clean previously imported out-of-scope tenders.")
+        return 0
+
+
 def log_run(name,status,detail):
     try: db.table("source_runs").insert({"source_name":name,"status":status,"detail":str(detail)[:1500]}).execute()
     except Exception: logging.exception("Could not log source run")
@@ -441,6 +481,7 @@ def log_run(name,status,detail):
 def main():
     total=0
     daily_new_tenders=[]
+    purge_out_of_scope_tenders()
     # Until one full archive sync succeeds, quietly baseline all discovery
     # sources so the first deployment does not send alerts for old notices.
     try:
