@@ -83,6 +83,23 @@ NOISE_TERMS = [
 ARCHIVE_QUERY_ERRORS = []
 ARCHIVE_QUERY_TOTAL = 0
 
+# Localities printed inside the Tamil Nadu government's Tambaram Corporation
+# Zone 3 map (official map PDF linked in README). These are geographic
+# matches, so they can include tenders issued by PWD or other departments.
+ZONE_THREE_LOCALITIES = [
+    "chitlapakkam", "chitalapakkam", "hasthinapuram", "sembakkam",
+    "gowriwakkam", "rajakilpakkam", "kamarajapuram", "nemilicherry",
+    "bharathipuram", "subash nagar", "bavani nagar", "periyar nagar",
+    "postal colony", "postal nagar", "ags colony", "senthil nagar",
+    "teachers colony", "arul murugan nandavanam nagar", "muthusamy nagar",
+    "kuppannaicken nagar", "pettai", "vinobaji nagar", "bhavani nagar",
+    "jain nagar", "maruthi nagar", "krishna nagar", "mgr nagar",
+    "anna nagar", "ponniamman nagar", "tanikai nagar", "indira nagar",
+    "sarvamangala nagar", "sadasivam nagar", "mf nagar", "kaushik avenue",
+    "tellus avenue", "ptc colony", "sanatorium", "madras institute of technology",
+    "kumaran kottam", "tempol"
+]
+
 
 def normalized_text(value):
     return re.sub(r"[^a-z0-9]+", " ", clean(value).lower()).strip()
@@ -96,16 +113,19 @@ def has_conflicting_zone(text):
 
 
 def target_area_label(text):
-    """Return the one permitted locality, or None for anything outside scope."""
+    """Resolve explicit Chitlapakkam / Zone III text and mapped Zone III localities."""
     normal = normalized_text(text)
     if has_conflicting_zone(normal):
         return None
-    if "chitlapakkam" in normal:
+    if "chitlapakkam" in normal or "chitalapakkam" in normal:
         return "Chitlapakkam"
     has_tambaram = "tambaram" in normal
     has_zone_three = bool(re.search(r"\bzone\s+(?:iii|3)\b", normal))
     if has_tambaram and has_zone_three:
         return "Tambaram Zone III"
+    for locality in sorted(ZONE_THREE_LOCALITIES, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(locality)}\b", normal):
+            return "Tambaram Zone III"
     return None
 
 
@@ -128,8 +148,9 @@ def archive_value_text(value):
 
 
 def archive_locality_context(item, base):
-    """Resolve scope from the official organisation chain before free text."""
-    fields = [
+    """Resolve TCMC zone first, then geographic location using the official Zone 3 map."""
+    hierarchy_fields = ["organisation_path", "organisation"]
+    detail_fields = [
         "title", "short_name", "organisation", "organisation_path",
         "location", "pincode", "work_description", "place", "portal_fields"
     ]
@@ -143,17 +164,42 @@ def archive_locality_context(item, base):
             return None
         return "Tambaram Zone III" if zones[-1] in ("iii", "3") else "OUT_OF_SCOPE"
 
+    def from_physical_location(record):
+        # Prefer the archive's actual work location/place. This includes PWD
+        # and other departments executing work inside Zone III.
+        physical = clean(" ".join([
+            archive_value_text(record.get("location")),
+            archive_value_text(record.get("place"))
+        ]))
+        return target_area_label(physical) if physical else None
+
     hierarchy_area = from_hierarchy(item.get("organisation_path"))
-    parts = [archive_value_text(item.get(key)) for key in fields]
+    parts = [archive_value_text(item.get(key)) for key in detail_fields]
     scope_text = clean(" ".join(part for part in parts if part))
     if hierarchy_area == "Tambaram Zone III":
         return hierarchy_area, scope_text
     if hierarchy_area == "OUT_OF_SCOPE":
         return None, scope_text
 
-    area = target_area_label(scope_text)
+    area = from_physical_location(item)
     if area:
         return area, scope_text
+
+    # If physical-location fields are absent, search the remaining description
+    # fields for a mapped locality. Do not override an explicit non-target place.
+    physical_fields_present = bool(
+        clean(archive_value_text(item.get("location")))
+        or clean(archive_value_text(item.get("place")))
+    )
+    if not physical_fields_present:
+        area = target_area_label(" ".join([
+            archive_value_text(item.get("title")),
+            archive_value_text(item.get("short_name")),
+            archive_value_text(item.get("work_description")),
+            archive_value_text(item.get("portal_fields"))
+        ]))
+        if area:
+            return area, scope_text
 
     tender_id = clean(str(item.get("tender_id") or ""))
     detail_url = item.get("api_url") or (
@@ -166,16 +212,29 @@ def archive_locality_context(item, base):
             detail = response.json()
             if isinstance(detail, dict):
                 detail_hierarchy = from_hierarchy(detail.get("organisation_path"))
-                detail_parts = [archive_value_text(detail.get(key)) for key in fields]
+                detail_parts = [archive_value_text(detail.get(key)) for key in detail_fields]
                 detail_text = clean(" ".join(part for part in detail_parts if part))
                 scope_text = clean(" ".join([scope_text, detail_text]))
                 if detail_hierarchy == "Tambaram Zone III":
                     return detail_hierarchy, scope_text
                 if detail_hierarchy == "OUT_OF_SCOPE":
                     return None, scope_text
-                area = target_area_label(scope_text)
+                area = from_physical_location(detail)
                 if area:
                     return area, scope_text
+                detail_physical_present = bool(
+                    clean(archive_value_text(detail.get("location")))
+                    or clean(archive_value_text(detail.get("place")))
+                )
+                if not physical_fields_present and not detail_physical_present:
+                    area = target_area_label(" ".join([
+                        archive_value_text(detail.get("title")),
+                        archive_value_text(detail.get("short_name")),
+                        archive_value_text(detail.get("work_description")),
+                        archive_value_text(detail.get("portal_fields"))
+                    ]))
+                    if area:
+                        return area, scope_text
         except Exception as exc:
             logging.warning(
                 "Could not enrich archive locality for tender %s: %s",
@@ -453,8 +512,8 @@ def parse_archive_api():
     # not organisation_path. Search the exact Zone III organisation hierarchy
     # and supplement it with named localities/wards on the official Zone 3 map.
     searches = [
-        ("Zone III organisation path", {
-            "org": "Directorate Of Municipal Administration||Tambaram City Municipal Corporation||ZONE 3 - SEMBAKKAM"
+        ("Tambaram City Municipal Corporation", {
+            "org": "Tambaram City Municipal Corporation"
         }),
         ("Chitlapakkam", {"q": "Chitlapakkam"}),
         ("Sembakkam", {"q": "Sembakkam"}),
@@ -478,6 +537,38 @@ def parse_archive_api():
         ("Ward 42", {"q": "Ward 42 Tambaram"}),
         ("Ward 43", {"q": "Ward 43 Tambaram"}),
         ("Ward 44", {"q": "Ward 44 Tambaram"}),
+        ("Anna Nagar", {"q": "Anna Nagar Tambaram"}),
+        ("Bavani Nagar", {"q": "Bavani Nagar Tambaram"}),
+        ("Periyar Nagar", {"q": "Periyar Nagar Tambaram"}),
+        ("Postal Colony", {"q": "Postal Colony Tambaram"}),
+        ("Postal Nagar", {"q": "Postal Nagar Tambaram"}),
+        ("AGS Colony", {"q": "AGS Colony Tambaram"}),
+        ("Senthil Nagar", {"q": "Senthil Nagar Tambaram"}),
+        ("Teachers Colony", {"q": "Teachers Colony Tambaram"}),
+        ("Arul Murugan Nandavanam Nagar", {"q": "Arul Murugan Nandavanam Nagar"}),
+        ("Muthusamy Nagar", {"q": "Muthusamy Nagar Tambaram"}),
+        ("Kuppannaicken Nagar", {"q": "Kuppannaicken Nagar"}),
+        ("Pettai", {"q": "Pettai Chitlapakkam"}),
+        ("Vinobaji Nagar", {"q": "Vinobaji Nagar Tambaram"}),
+        ("Bhavani Nagar", {"q": "Bhavani Nagar Tambaram"}),
+        ("Jain Nagar", {"q": "Jain Nagar Tambaram"}),
+        ("Maruthi Nagar", {"q": "Maruthi Nagar Tambaram"}),
+        ("Krishna Nagar", {"q": "Krishna Nagar Tambaram"}),
+        ("MGR Nagar", {"q": "MGR Nagar Tambaram"}),
+        ("Ponniamman Nagar", {"q": "Ponniamman Nagar Tambaram"}),
+        ("Tanikai Nagar", {"q": "Tanikai Nagar Tambaram"}),
+        ("Indira Nagar", {"q": "Indira Nagar Tambaram"}),
+        ("Sarvamangala Nagar", {"q": "Sarvamangala Nagar"}),
+        ("Sadasivam Nagar", {"q": "Sadasivam Nagar"}),
+        ("MF Nagar", {"q": "MF Nagar Tambaram"}),
+        ("Kaushik Avenue", {"q": "Kaushik Avenue"}),
+        ("Tellus Avenue", {"q": "Tellus Avenue"}),
+        ("PTC Colony", {"q": "PTC Colony Tambaram"}),
+        ("Sanatorium", {"q": "Sanatorium Chitlapakkam"}),
+        ("MIT", {"q": "Madras Institute of Technology Tambaram"}),
+        ("Kumaran Kottam", {"q": "Kumaran Kottam"}),
+        ("Kamarajapuram", {"q": "Kamarajapuram Tambaram"}),
+        ("Temp ol", {"q": "Tempol Chitlapakkam"}),
     ]
     ARCHIVE_QUERY_TOTAL = len(searches)
     out, seen = [], set()
