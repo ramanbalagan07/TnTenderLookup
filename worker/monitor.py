@@ -479,10 +479,10 @@ def reconcile_archive_lifecycle(current_live_ids):
     changed = 0
     for start in range(0, len(stale_ids), 100):
         batch = stale_ids[start:start + 100]
-        response = (db.table("tenders")
-                    .update({"status": "No Longer Live"})
-                    .in_("id", batch).execute())
-        changed += len(response.data or [])
+        (db.table("tenders")
+         .update({"status": "No Longer Live"})
+         .in_("id", batch).execute())
+        changed += len(batch)
     logging.info(
         "Archive lifecycle reconciliation: %d currently live; %d marked No Longer Live.",
         len(current_live_ids), changed
