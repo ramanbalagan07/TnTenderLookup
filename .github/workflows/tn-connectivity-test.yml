@@ -20,6 +20,8 @@ jobs:
             -o /tmp/tn-tenders-curl.html \
             -w "HTTP status: %{http_code}\nFinal URL: %{url_effective}\nDownloaded bytes: %{size_download}\n" \
             "https://tntenders.gov.in/nicgep/app?page=TenderList" || echo "curl request failed (see message above)"
+      - name: Install Python requests dependency
+        run: python -m pip install --disable-pip-version-check requests
       - name: Test TN Tenders with Python requests
         shell: bash
         run: |
