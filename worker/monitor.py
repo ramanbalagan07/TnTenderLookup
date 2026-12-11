@@ -1,5 +1,5 @@
 """
-Daily tender discovery worker for Chitlapakkam and the Tambaram area.
+Daily tender discovery worker for Chitlapakkam and Tambaram Corporation Zone III.
 
 Discovery sources:
 - Reclaim City public archive API, indexing Tamil Nadu e-Procurement records.
@@ -524,7 +524,7 @@ def main():
                 daily_new_tenders.append(row)
             total+=1
         if ARCHIVE_QUERY_ERRORS:
-            state = "error" if len(ARCHIVE_QUERY_ERRORS) == 8 else "partial"
+            state = "error" if len(ARCHIVE_QUERY_ERRORS) == 4 else "partial"
             detail = f"{len(rows)} matching live records; failed queries: {', '.join(ARCHIVE_QUERY_ERRORS)}"
             if baseline_mode:
                 detail += "; baseline not complete, notifications suppressed"
