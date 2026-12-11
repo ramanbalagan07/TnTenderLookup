@@ -464,7 +464,7 @@ def main():
         log_run("TN tender archive API", "error", exc)
     try:
         rows=parse_feeds()
-        for row in rows: store_tender(row); total+=1
+        for row in rows: store_tender(row, notify_new=not suppress_new_notifications); total+=1
         log_run("RSS/Atom feeds","ok",f"{len(rows)} matching records")
     except Exception as exc:
         logging.exception("Feed source failed"); log_run("RSS/Atom feeds","error",exc)
@@ -500,7 +500,7 @@ def main():
             log_run(serpapi_name, "ok", "Daily five-search discovery slot reserved; batch started (India time).")
             try:
                 rows=parse_search_api()
-                for row in rows: store_tender(row); total+=1
+                for row in rows: store_tender(row, notify_new=not suppress_new_notifications); total+=1
                 log_run(serpapi_name, "ok", f"{len(rows)} matching records; daily five-search batch completed")
             except Exception as exc:
                 logging.exception("Search discovery failed")
