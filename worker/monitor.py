@@ -310,7 +310,7 @@ def parse_search_api():
       '"Tambaram Zone 3" tender'
     ])))
     out=[]
-    for q in queries:
+    for q in queries[:5]:
         try:
             r=SESSION.get("https://serpapi.com/search.json",
                 params={"engine":"google","q":q,"api_key":key,"location":"Chennai, Tamil Nadu, India","num":20},
@@ -427,7 +427,7 @@ def main():
             store_tender(row, notify_new=not baseline_mode)
             total+=1
         if ARCHIVE_QUERY_ERRORS:
-            state = "error" if len(ARCHIVE_QUERY_ERRORS) == 6 else "partial"
+            state = "error" if len(ARCHIVE_QUERY_ERRORS) == 8 else "partial"
             detail = f"{len(rows)} matching live records; failed queries: {', '.join(ARCHIVE_QUERY_ERRORS)}"
             if baseline_mode:
                 detail += "; baseline not complete, notifications suppressed"
