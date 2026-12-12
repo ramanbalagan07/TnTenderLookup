@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="42" fill="#174a3a"/><text x="96" y="122" font-family="Arial" font-size="78" font-weight="bold" text-anchor="middle" fill="#d7ef9b">CT</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <rect width="192" height="192" rx="42" fill="#174a3a"/>
+  <path d="M49 30h58l34 34v80H49z" fill="#f4f6f1"/>
+  <path d="M107 30v36h34" fill="none" stroke="#b8cbbd" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M68 83h53M68 101h42M68 119h28" fill="none" stroke="#174a3a" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="132" cy="137" r="31" fill="#d7ef9b"/>
+  <path d="M132 159s18-17 18-30a18 18 0 1 0-36 0c0 13 18 30 18 30Z" fill="#174a3a"/>
+  <circle cx="132" cy="129" r="6" fill="#d7ef9b"/>
+</svg>
