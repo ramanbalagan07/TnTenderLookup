@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 export const dynamic = "force-dynamic";
 function isInTargetScope(t: any) {
+  const reason = String(t.match_reason ?? "").toLowerCase();
+  // Archive records are inserted only after the worker has verified the target locality/zone.
+  if (reason.startsWith("source: tn tender archive | scope:")) return true;
   const text = [t.title, t.location, t.department, t.match_reason].filter(Boolean).join(" ").toLowerCase();
   const zoneMentions = [...text.matchAll(/\bzone\s+(i{1,3}|iv|[1-4])\b/g)].map(m => m[1]);
   if (zoneMentions.some(zone => zone !== "iii" && zone !== "3")) return false;
