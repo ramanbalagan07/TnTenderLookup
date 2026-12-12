@@ -4,7 +4,7 @@ self.addEventListener("push", event => {
   event.waitUntil(self.registration.showNotification(data.title || "Chitlapakkam Tender Alert", {
     body:data.body || "A new matching tender was discovered.",
     icon:"/icon-192.svg",
-    badge:"/icon-192.svg",
+    badge:"/notification-badge.svg",
     tag:"tender-alert-digest",
     renotify:false,
     data:{url:data.url || "/"}
