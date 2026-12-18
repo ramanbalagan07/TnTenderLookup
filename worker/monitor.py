@@ -87,6 +87,8 @@ GENERIC_TENDER_TITLE_PATTERNS = [
     r"^results? of tenders?$",
     r"^tenders? in .+$",
     r"^tenders? (?:list|search|portal|dashboard|notice board)$",
+    r"^(?:chitlapakkam town panchayat|tambaram city municipal corporation|town panchayat|municipal corporation) tenders?(?: \d{4})?$",
+    r"^eprocurement system (?:government of )?tamil nadu$",
     r"\btenders?\s+(?:details?|results?|list|search|dashboard|portal)\b",
 ]
 
