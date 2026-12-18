@@ -119,8 +119,11 @@ export default function Home() {
     new Date(a.first_seen_at ?? a.updated_at ?? a.published_at ?? 0).getTime()
   ),[items]);
   const unreadCount = readStateReady ? notificationItems.filter(t => !readIds.includes(t.id)).length : 0;
+  const liveCount = items.filter(t => ["Live","Open"].includes(t.status ?? "Open")).length;
   const stats = {
     total:items.length,
+    live:liveCount,
+    inactive:items.length-liveCount,
     closing:items.filter(t=>t.closing_at && new Date(t.closing_at).getTime()-Date.now()<7*86400000 && new Date(t.closing_at).getTime()>Date.now()).length
   };
 
@@ -212,7 +215,13 @@ export default function Home() {
         </article>)}</div>}
     </section>}
 
-    <section className="stats"><article><small>TRACKED TENDERS</small><strong>{stats.total}</strong><span>Matching notices</span></article><article><small>CLOSING IN 7 DAYS</small><strong>{stats.closing}</strong><span>Upcoming deadlines</span></article><article><small>MONITORING AREA</small><strong>2</strong><span>Chitlapakkam + Zone III</span></article></section>
+    <section className="stats">
+      <article><small>TRACKED TENDERS</small><strong>{stats.total}</strong><span>All matching records</span></article>
+      <article><small>CURRENTLY LIVE</small><strong>{stats.live}</strong><span>Live or open notices</span></article>
+      <article><small>HISTORICAL / INACTIVE</small><strong>{stats.inactive}</strong><span>No longer live or closed</span></article>
+      <article><small>CLOSING IN 7 DAYS</small><strong>{stats.closing}</strong><span>Upcoming deadlines</span></article>
+    </section>
+    <div className="coverage-note"><span className="coverage-label">COVERAGE</span><span>Chitlapakkam and Tambaram Corporation Zone III</span></div>
     <section className="content"><div className="sectionhead"><div><div className="eyebrow">DISCOVERY FEED</div><h2>Tender inbox</h2></div><span className="updated">Archive-live records · One daily digest</span></div>
       <div className="tools"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search title, ward, department…"/><select value={filter} onChange={e=>setFilter(e.target.value)}><option>All</option><option>Live</option><option>No Longer Live</option><option>Open</option><option>Closed</option></select></div>
       {loading ? <div className="empty">Loading tender records…</div> : error ? <div className="notice"><b>Unable to load tenders</b><p>{error} Please refresh the page shortly.</p></div> : shown.length===0 ? <div className="empty"><div className="emptyicon">⌕</div><b>No matching tenders found</b><p>New notices will appear here after the monitoring source finds them.</p></div> : <div className="cards">{shown.map(t=><article className="tender" key={t.id}><div className="row"><span className="tag">{t.category??"Public procurement"}</span><span className="status">{t.status??"Open"}</span></div><h3>{t.title}</h3><p>{t.department??"Department not specified"} · {t.location??"Location not specified"}</p><div className="meta"><span>Published: {t.published_at??"—"}</span><span>Closes: {t.closing_at??"—"}</span><span>Value: {t.estimated_value??"Not stated"}</span></div><a href={t.source_url} target="_blank" rel="noreferrer">Open archived tender record ↗</a></article>)}</div>}
