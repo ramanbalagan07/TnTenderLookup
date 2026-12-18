@@ -59,3 +59,12 @@
   .notification-detail h3{font-size:14px;padding-right:10px}
   .notification-meta{font-size:9px}
 }
+
+
+/* Clearer tender status metrics and geographic coverage */
+.stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.stats article small{line-height:1.4}
+.coverage-note{display:flex;align-items:center;gap:12px;margin:-25px 0 42px;padding:13px 17px;border:1px solid var(--line);border-radius:13px;background:#edf3e9;color:#315c43;font-size:13px}
+.coverage-label{font:10px 'DM Mono';letter-spacing:1.2px;color:#728078;flex:0 0 auto}
+@media(max-width:900px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.coverage-note{margin:-25px 0 30px;align-items:flex-start;flex-direction:column;gap:4px;padding:12px 14px;font-size:12px}}
