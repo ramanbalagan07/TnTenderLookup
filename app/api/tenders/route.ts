@@ -11,7 +11,7 @@ function isGenericTenderTitle(value: unknown) {
     /^results? of tenders?$/,
     /^tenders? in .+$/,
     /^tenders? (list|search|portal|dashboard|notice board)$/,
-    /^(chitlapakkam town panchayat|tambaram city municipal corporation|town panchayat|municipal corporation) tenders? (20\\d{2})?$/,
+    /^(chitlapakkam town panchayat|tambaram city municipal corporation|town panchayat|municipal corporation) tenders?(?: 20\d{2})?$/,
     /^eprocurement system (government of )?tamil nadu$/,
     /\btenders?\s+(details?|results?|list|search|dashboard|portal)\b/,
   ].some(pattern => pattern.test(title));
