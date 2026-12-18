@@ -80,6 +80,16 @@ NOISE_TERMS = [
     "public announcement", "general announcement",
 ]
 
+# Portal/search/result headings are not procurement opportunities.
+GENERIC_TENDER_TITLE_PATTERNS = [
+    r"^tender details?$",
+    r"^tender results?$",
+    r"^results? of tenders?$",
+    r"^tenders? in .+$",
+    r"^tenders? (?:list|search|portal|dashboard|notice board)$",
+    r"\btenders?\s+(?:details?|results?|list|search|dashboard|portal)\b",
+]
+
 ARCHIVE_QUERY_ERRORS = []
 ARCHIVE_QUERY_TOTAL = 0
 
@@ -105,6 +115,14 @@ ZONE_THREE_LOCALITIES = [
 
 def normalized_text(value):
     return re.sub(r"[^a-z0-9]+", " ", clean(value).lower()).strip()
+
+def is_generic_tender_title(title):
+    """Reject archive landing-page labels that do not identify a procurement item."""
+    normal = normalized_text(title)
+    return not normal or any(
+        re.search(pattern, normal)
+        for pattern in GENERIC_TENDER_TITLE_PATTERNS
+    )
 
 
 def has_conflicting_zone(text):
@@ -284,6 +302,8 @@ def matches(text, title=None, allow_document_body=False):
     title_text = normalized_text(title or text)
     context_text = normalized_text(text)
 
+    if is_generic_tender_title(title or text):
+        return False
     if any(term in context_text for term in NOISE_TERMS):
         return False
 
@@ -636,6 +656,29 @@ def parse_archive_api():
                     if not tender_id or not title or tender_id in seen or status != "live":
                         continue
 
+                    # Some archive search results are category/landing pages rather
+                    # than an individual tender. Prefer a real work description if
+                    # the archive supplies one; otherwise reject the generic label.
+                    display_title = title
+                    if is_generic_tender_title(display_title):
+                        alternatives = [
+                            archive_value_text(item.get("work_description")),
+                            archive_value_text(item.get("short_name")),
+                        ]
+                        display_title = next(
+                            (candidate for candidate in alternatives
+                             if candidate and len(candidate) >= 12
+                             and not is_generic_tender_title(candidate)),
+                            ""
+                        )
+                        if not display_title:
+                            logging.info(
+                                "Archive candidate rejected: id=%s reason=generic page/result title (%s)",
+                                tender_id, title
+                            )
+                            seen.add(tender_id)
+                            continue
+
                     local, scope_blob = archive_locality_context(item, base)
                     # A query hit is not enough: confirm the locality from the
                     # tender's own title, organisation hierarchy, location,
@@ -679,7 +722,7 @@ def parse_archive_api():
                     seen.add(tender_id)
                     out.append({
                         "id": hashlib.sha256(("tntenders|" + tender_id).encode("utf-8")).hexdigest(),
-                        "title": title[:500], "department": display_department,
+                        "title": display_title[:500], "department": display_department,
                         "location": display_location, "published_at": parse_date(published),
                         "closing_at": parse_date(closing), "estimated_value": clean(str(item.get("value_raw") or "")) or None,
                         "category": classify(category_blob), "source_url": url, "status": "Live",
@@ -724,7 +767,11 @@ def purge_out_of_scope_tenders():
                 row.get("department") or "",
                 reason,
             ])
-            if not verified_archive_scope and not is_target_area(searchable):
+            # Purge previously imported portal/result headings as well as
+            # records outside the geographic boundary. Keep genuine historic tenders.
+            if is_generic_tender_title(row.get("title") or ""):
+                stale_ids.append(row["id"])
+            elif not verified_archive_scope and not is_target_area(searchable):
                 stale_ids.append(row["id"])
         for start in range(0, len(stale_ids), 100):
             batch = stale_ids[start:start + 100]
