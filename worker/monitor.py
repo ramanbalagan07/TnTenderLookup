@@ -17,7 +17,7 @@ import os, re, json, hashlib, logging, smtplib, io
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from email.message import EmailMessage
-from urllib.parse import urljoin, quote
+from urllib.parse import urljoin, quote, urlsplit
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -89,6 +89,9 @@ GENERIC_TENDER_TITLE_PATTERNS = [
     r"^tenders? (?:list|search|portal|dashboard|notice board)$",
     r"^(?:chitlapakkam town panchayat|tambaram city municipal corporation|town panchayat|municipal corporation) tenders?(?: \d{4})?$",
     r"^eprocurement system (?:government of )?tamil nadu$",
+    r"^government tenders? across .+$",
+    r"\btender analysis\b",
+    r"\btender track record\b",
     r"\btenders?\s+(?:details?|results?|list|search|dashboard|portal)\b",
 ]
 
@@ -125,6 +128,17 @@ def is_generic_tender_title(title):
         re.search(pattern, normal)
         for pattern in GENERIC_TENDER_TITLE_PATTERNS
     )
+
+def is_official_government_url(value):
+    """Only accept primary Indian government or NIC-hosted domains."""
+    try:
+        host = (urlsplit(str(value or "")).hostname or "").lower().rstrip(".")
+        return (
+            host == "gov.in" or host.endswith(".gov.in")
+            or host == "nic.in" or host.endswith(".nic.in")
+        )
+    except Exception:
+        return False
 
 
 def has_conflicting_zone(text):
@@ -524,11 +538,11 @@ def parse_search_api():
     key=os.getenv("SERPAPI_API_KEY")
     if not key: return []
     queries=json.loads(os.getenv("SEARCH_QUERIES",json.dumps([
-      'site:tntenders.gov.in "Chitlapakkam" tender',
-      'site:tntenders.gov.in "Tambaram Zone III" tender',
-      'site:tnurbantree.tn.gov.in/tambaram "Zone III" tender',
-      '"Chitlapakkam" tender Tamil Nadu',
-      '"Tambaram Zone 3" tender'
+      'site:gov.in "Chitlapakkam" (tender OR quotation OR NIT)',
+      'site:gov.in "Sembakkam" (tender OR quotation OR NIT)',
+      'site:gov.in "Tambaram Corporation" "Zone 3" tender',
+      'site:nic.in "Chitlapakkam" tender Tamil Nadu',
+      'site:nic.in "Sembakkam" tender Tamil Nadu'
     ])))
     out=[]
     # One rotating Google query per daily run: five topic queries cycle
@@ -546,8 +560,31 @@ def parse_search_api():
             for item in r.json().get("organic_results",[]):
                 title=clean(item.get("title")); url=item.get("link","")
                 context=clean(item.get("snippet"))
+
+                # Google snippets may be generated for directory/profile pages.
+                # Never ingest a search hit unless the clicked result itself is
+                # hosted by an Indian government / NIC domain.
+                if not is_official_government_url(url):
+                    logging.info(
+                        "Search candidate rejected: non-government source title=%s url=%s",
+                        title, url
+                    )
+                    continue
+                if is_generic_tender_title(title):
+                    logging.info(
+                        "Search candidate rejected: generic portal/page title=%s url=%s",
+                        title, url
+                    )
+                    continue
+
                 t=make_tender(title,url,context,published=item.get("date"))
-                if t: out.append(t)
+                if t:
+                    host = urlsplit(url).hostname or "government domain"
+                    t["match_reason"] = (
+                        "Source: Official government search result | Host: "
+                        + host + ". Check the original tender notice and corrigenda."
+                    )
+                    out.append(t)
         except Exception as e: logging.warning("Search query failed (%s): %s",q,e)
     return out
 
@@ -747,7 +784,7 @@ def purge_out_of_scope_tenders():
         offset = 0
         while True:
             page = (db.table("tenders")
-                    .select("id,title,location,department,match_reason")
+                    .select("id,title,location,department,match_reason,source_url")
                     .range(offset, offset + page_size - 1)
                     .execute().data or [])
             records.extend(page)
@@ -772,6 +809,10 @@ def purge_out_of_scope_tenders():
             # Purge previously imported portal/result headings as well as
             # records outside the geographic boundary. Keep genuine historic tenders.
             if is_generic_tender_title(row.get("title") or ""):
+                stale_ids.append(row["id"])
+            elif not verified_archive_scope and not is_official_government_url(row.get("source_url")):
+                # Remove legacy SEO directories, vendor profiles and generated
+                # tender-roundup pages that entered through broad Google search.
                 stale_ids.append(row["id"])
             elif not verified_archive_scope and not is_target_area(searchable):
                 stale_ids.append(row["id"])
