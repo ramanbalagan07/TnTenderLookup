@@ -457,8 +457,15 @@ def store_tender(t):
 
 def make_tender(title,url,context="",department=None,published=None,closing=None,
                 allow_document_body=False):
+    # HTML, RSS and Google discovery records must link to a government/NIC
+    # primary source. Third-party indexes are handled separately by the
+    # archive importer, with its own tender-ID and locality validation.
+    if not is_official_government_url(url):
+        return None
     blob=clean(title+" "+context+" "+(department or ""))
-    if not title or not matches(blob, title=title, allow_document_body=allow_document_body):
+    if not title or is_generic_tender_title(title):
+        return None
+    if not matches(blob, title=title, allow_document_body=allow_document_body):
         return None
     local_area = ("Chitlapakkam" if "chitlapakkam" in normalized_text(blob)
                   else "Tambaram Zone III")
